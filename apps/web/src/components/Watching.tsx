@@ -1,0 +1,107 @@
+import { fetchWatching, saveEntry, type MediaListEntry } from '@anime-tracker/core';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSession } from '../session.tsx';
+import AnimeCard from './AnimeCard.tsx';
+
+export default function Watching({ onImport }: { onImport: () => void }) {
+  const { token, viewer } = useSession();
+  const queryClient = useQueryClient();
+  const key = ['watching', viewer.id];
+  const query = useQuery({ queryKey: key, queryFn: () => fetchWatching(token, viewer.id) });
+
+  const increment = useMutation({
+    mutationFn: (entry: MediaListEntry) => {
+      const progress = entry.progress + 1;
+      const done = entry.media.episodes !== null && progress >= entry.media.episodes;
+      return saveEntry(token, { mediaId: entry.mediaId, progress, status: done ? 'COMPLETED' : 'CURRENT' });
+    },
+    onMutate: async (entry) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<MediaListEntry[]>(key);
+      queryClient.setQueryData<MediaListEntry[]>(key, (list) =>
+        list?.map((e) =>
+          e.id === entry.id ? { ...e, progress: e.progress + 1, status: 'CURRENT', updatedAt: Date.now() / 1000 } : e,
+        ),
+      );
+      return { previous };
+    },
+    onError: (_err, _entry, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(key, ctx.previous);
+    },
+    onSettled: (saved) => {
+      if (saved?.status === 'COMPLETED') queryClient.invalidateQueries({ queryKey: ['completed'] });
+      queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  if (query.isPending) return <SkeletonGrid />;
+  if (query.isError)
+    return (
+      <p className="py-10 text-center text-muted">
+        No se pudo cargar tu lista: {query.error.message}{' '}
+        <button className="text-accent underline" onClick={() => query.refetch()}>
+          Reintentar
+        </button>
+      </p>
+    );
+
+  const entries = query.data;
+  const active = entries.filter((e) => e.status !== 'PAUSED');
+  const paused = entries.filter((e) => e.status === 'PAUSED');
+
+  if (!entries.length)
+    return (
+      <div className="mx-auto max-w-md py-16 text-center">
+        <p className="text-lg font-medium">Todavía no estás siguiendo nada</p>
+        <p className="mt-2 text-muted">Importá tu historial de Netflix para arrancar con todo lo que ya viste.</p>
+        <button onClick={onImport} className="bg-accent-gradient mt-6 rounded-xl px-5 py-2.5 font-medium text-white">
+          Importar historial
+        </button>
+      </div>
+    );
+
+  const renderGrid = (list: MediaListEntry[]) => (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {list.map((entry) => (
+        <AnimeCard
+          key={entry.id}
+          entry={entry}
+          saving={increment.isPending && increment.variables?.id === entry.id}
+          onIncrement={() => increment.mutate(entry)}
+        />
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="space-y-8">
+      {increment.isError && (
+        <p className="rounded-xl bg-red-500/10 px-4 py-2 text-sm text-red-300">
+          No se pudo guardar: {increment.error.message}
+        </p>
+      )}
+      {active.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">Viendo <span className="text-muted">· {active.length}</span></h2>
+          {renderGrid(active)}
+        </section>
+      )}
+      {paused.length > 0 && (
+        <section>
+          <h2 className="mb-3 text-lg font-semibold">En pausa <span className="text-muted">· {paused.length}</span></h2>
+          {renderGrid(paused)}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function SkeletonGrid() {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="h-80 animate-pulse rounded-2xl bg-surface" />
+      ))}
+    </div>
+  );
+}

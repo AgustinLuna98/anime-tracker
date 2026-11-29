@@ -1,0 +1,160 @@
+import { parseCsv } from './csv.ts';
+import { parseEpisodeNumber } from './episodes.ts';
+import { normalizeTitle } from './matching.ts';
+
+export interface NetflixRow {
+  title: string;
+  date: Date | null;
+}
+
+export interface ParsedNetflixTitle {
+  show: string;
+  /** null cuando es una película o algo sin temporadas. */
+  season: number | null;
+  episodeTitle: string | null;
+}
+
+export interface NetflixGroup {
+  key: string;
+  show: string;
+  season: number | null;
+  /** Títulos de episodio distintos vistos. */
+  episodeTitles: string[];
+  /** Episodios vistos estimados (Netflix no exporta el número de episodio). */
+  watched: number;
+  lastWatched: Date | null;
+}
+
+const SEASON_RE =
+  /^(?:season|temporada|part|parte|volume|volumen|vol\.|book|libro|cour|series)\s*(\d+)$/i;
+const ORDINAL_SEASON_RE = /^(\d+)(?:st|nd|rd|th|ª|a|º|o)?\s+(?:season|temporada)$/i;
+const SINGLE_SEASON_RE = /^(?:limited series|miniserie|serie limitada|miniseries)$/i;
+
+function seasonFromSegment(segment: string): number | null {
+  const s = segment.trim();
+  const m = SEASON_RE.exec(s) ?? ORDINAL_SEASON_RE.exec(s);
+  if (m?.[1]) return Number(m[1]);
+  if (SINGLE_SEASON_RE.test(s)) return 1;
+  return null;
+}
+
+/**
+ * Netflix exporta títulos como "Serie: Temporada 1: Nombre del episodio"
+ * o "Película" a secas.
+ */
+export function parseNetflixTitle(raw: string): ParsedNetflixTitle {
+  const title = raw.trim();
+  const segments = title.split(': ');
+  if (segments.length === 1) return { show: title, season: null, episodeTitle: null };
+
+  for (let i = 1; i < segments.length; i++) {
+    const season = seasonFromSegment(segments[i]!);
+    if (season !== null) {
+      const episodeTitle = segments.slice(i + 1).join(': ') || null;
+      return { show: segments.slice(0, i).join(': '), season, episodeTitle };
+    }
+  }
+
+  return { show: segments[0]!, season: 1, episodeTitle: segments.slice(1).join(': ') };
+}
+
+type DateOrder = 'dmy' | 'mdy';
+const SLASH_DATE_RE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/;
+
+function detectDateOrder(values: string[], fallback: DateOrder): DateOrder {
+  for (const v of values) {
+    const m = SLASH_DATE_RE.exec(v.trim());
+    if (!m) continue;
+    if (Number(m[1]) > 12) return 'dmy';
+    if (Number(m[2]) > 12) return 'mdy';
+  }
+  return fallback;
+}
+
+function parseDate(value: string, order: DateOrder): Date | null {
+  const v = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(v)) {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const m = SLASH_DATE_RE.exec(v);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  let year = Number(m[3]);
+  if (year < 100) year += 2000;
+  const [day, month] = order === 'dmy' ? [a, b] : [b, a];
+  const d = new Date(year, month - 1, day);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function parseNetflixCsv(text: string): NetflixRow[] {
+  const rows = parseCsv(text);
+  if (!rows.length) return [];
+
+  const header = rows[0]!.map((h) => normalizeTitle(h));
+  const hasHeader = header.some((h) => ['title', 'titulo', 'date', 'fecha'].includes(h));
+  let titleCol = header.findIndex((h) => h === 'title' || h === 'titulo');
+  let dateCol = header.findIndex((h) => h === 'date' || h === 'fecha');
+  if (titleCol < 0) titleCol = 0;
+  if (dateCol < 0) dateCol = 1;
+
+  const data = hasHeader ? rows.slice(1) : rows;
+  const spanish = header.includes('titulo') || header.includes('fecha');
+  const order = detectDateOrder(
+    data.map((r) => r[dateCol] ?? ''),
+    spanish ? 'dmy' : 'mdy',
+  );
+
+  return data
+    .map((r) => ({
+      title: (r[titleCol] ?? '').trim(),
+      date: parseDate(r[dateCol] ?? '', order),
+    }))
+    .filter((r) => r.title.length > 0);
+}
+
+export function groupNetflixHistory(rows: NetflixRow[]): NetflixGroup[] {
+  interface Acc {
+    group: NetflixGroup;
+    titles: Set<string>;
+    maxNumber: number;
+  }
+  const groups = new Map<string, Acc>();
+
+  for (const row of rows) {
+    const parsed = parseNetflixTitle(row.title);
+    const key = `${normalizeTitle(parsed.show)}|${parsed.season ?? 'single'}`;
+    let acc = groups.get(key);
+    if (!acc) {
+      acc = {
+        group: {
+          key,
+          show: parsed.show,
+          season: parsed.season,
+          episodeTitles: [],
+          watched: 0,
+          lastWatched: null,
+        },
+        titles: new Set(),
+        maxNumber: 0,
+      };
+      groups.set(key, acc);
+    }
+    if (parsed.episodeTitle) {
+      acc.titles.add(parsed.episodeTitle);
+      acc.maxNumber = Math.max(acc.maxNumber, parseEpisodeNumber(parsed.episodeTitle) ?? 0);
+    }
+    if (row.date && (!acc.group.lastWatched || row.date > acc.group.lastWatched)) {
+      acc.group.lastWatched = row.date;
+    }
+  }
+
+  return [...groups.values()]
+    .map(({ group, titles, maxNumber }) => ({
+      ...group,
+      episodeTitles: [...titles],
+      watched: group.season === null ? 1 : Math.max(titles.size, maxNumber),
+    }))
+    .sort((a, b) => (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0));
+}
