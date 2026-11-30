@@ -1,6 +1,7 @@
 import { parseCsv } from './csv.ts';
 import { parseEpisodeNumber } from './episodes.ts';
 import { normalizeTitle } from './matching.ts';
+import type { WatchGroup } from './watch.ts';
 
 export interface NetflixRow {
   title: string;
@@ -14,16 +15,7 @@ export interface ParsedNetflixTitle {
   episodeTitle: string | null;
 }
 
-export interface NetflixGroup {
-  key: string;
-  show: string;
-  season: number | null;
-  /** Títulos de episodio distintos vistos. */
-  episodeTitles: string[];
-  /** Episodios vistos estimados (Netflix no exporta el número de episodio). */
-  watched: number;
-  lastWatched: Date | null;
-}
+export type NetflixGroup = WatchGroup;
 
 const SEASON_RE =
   /^(?:season|temporada|part|parte|volume|volumen|vol\.|book|libro|cour|series)\s*(\d+)$/i;
@@ -157,4 +149,17 @@ export function groupNetflixHistory(rows: NetflixRow[]): NetflixGroup[] {
       watched: group.season === null ? 1 : Math.max(titles.size, maxNumber),
     }))
     .sort((a, b) => (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0));
+}
+
+/**
+ * El reproductor de Netflix muestra la temporada y el episodio como
+ * "T1:E5" (español), "S1:E5" (inglés) o "Ep. 5" en series de una temporada.
+ */
+export function parseNetflixEpisodeLabel(label: string): { season: number; episode: number } | null {
+  const text = label.replace(/\s+/g, ' ').trim();
+  const full = /(?:^|\b)[A-Za-z]{1,4}\.?\s*(\d+)\s*[:·.-]?\s*(?:E|Ep|Ep\.|Episodio|Episode|Cap\.?)\s*(\d+)/i.exec(text);
+  if (full?.[1] && full[2]) return { season: Number(full[1]), episode: Number(full[2]) };
+  const single = /(?:^|\b)(?:E|Ep\.?|Episodio|Episode|Cap\.?|Capítulo)\s*(\d+)/i.exec(text);
+  if (single?.[1]) return { season: 1, episode: Number(single[1]) };
+  return null;
 }

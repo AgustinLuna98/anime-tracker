@@ -31,6 +31,9 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_ANILIST_CLIENT_ID: ${{ vars.ANILIST_CLIENT_ID }}
+      # La extensión se publica junto a la app para descargarla desde la pantalla Importar.
+      - run: pnpm --filter extension zip
+      - run: cp apps/extension/.output/*-chrome.zip apps/web/dist/anime-tracker-extension.zip
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:

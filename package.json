@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",
+    "build:extension": "pnpm --filter extension zip",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   }

@@ -98,3 +98,9 @@ export const SAVE_ENTRY_MUTATION = /* GraphQL */ `
     }
   }
 `;
+
+export const LIST_ENTRY_QUERY = /* GraphQL */ `
+  query ListEntry($userId: Int, $mediaId: Int) {
+    MediaList(userId: $userId, mediaId: $mediaId) { mediaId status progress }
+  }
+`;
