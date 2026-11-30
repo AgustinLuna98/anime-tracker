@@ -1,4 +1,4 @@
-import { fetchWatching, saveEntry, type MediaListEntry } from '@anime-tracker/core';
+import { fetchWatching, saveEntry, type MediaListEntry, type ProgressUpdate } from '@anime-tracker/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session.tsx';
 import AnimeCard from './AnimeCard.tsx';
@@ -31,6 +31,34 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
     onSettled: (saved) => {
       if (saved?.status === 'COMPLETED') queryClient.invalidateQueries({ queryKey: ['completed'] });
       queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  // "Vi hasta el ep N" / "Ya la terminé": un solo pedido; la lista se corrige con lo que devuelve AniList.
+  // El estado cambia recién al guardar, así la tarjeta (y su editor) no salta de sección mientras guarda.
+  const update = useMutation({
+    mutationFn: ({ entry, change }: { entry: MediaListEntry; change: ProgressUpdate }) =>
+      saveEntry(token, { mediaId: entry.mediaId, ...change }),
+    onMutate: async ({ entry, change }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<MediaListEntry[]>(key);
+      queryClient.setQueryData<MediaListEntry[]>(key, (list) =>
+        list?.map((e) => (e.id === entry.id ? { ...e, progress: change.progress } : e)),
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(key, ctx.previous);
+    },
+    onSuccess: (saved, { entry }) => {
+      queryClient.setQueryData<MediaListEntry[]>(key, (list) =>
+        saved.status === 'COMPLETED'
+          ? list?.filter((e) => e.id !== entry.id)
+          : list?.map((e) =>
+              e.id === entry.id ? { ...e, status: saved.status, progress: saved.progress, updatedAt: Date.now() / 1000 } : e,
+            ),
+      );
+      if (saved.status === 'COMPLETED') queryClient.invalidateQueries({ queryKey: ['completed'] });
     },
   });
 
@@ -76,6 +104,9 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
           entry={entry}
           saving={increment.isPending && increment.variables?.id === entry.id}
           onIncrement={() => increment.mutate(entry)}
+          onSaveProgress={async (change) => {
+            await update.mutateAsync({ entry, change });
+          }}
         />
       ))}
     </div>
