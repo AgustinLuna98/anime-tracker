@@ -13,3 +13,4 @@ export * from './recommend/profile.ts';
 export * from './recommend/rows.ts';
 export * from './recommend/dub.ts';
 export * from './marking.ts';
+export * from './placement.ts';

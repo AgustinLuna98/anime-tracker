@@ -3,12 +3,16 @@ import {
   displayTitle,
   fetchListEntry,
   fetchMedia,
+  fetchMediaWithEpisodes,
   normalizeTitle,
+  placeEpisode,
   saveEntry,
   searchAnime,
+  type EpisodeHint,
+  type Media,
 } from '@anime-tracker/core';
 import type { AnimeChoice, TrackEvent, TrackResult, WatchedPayload } from './messages.ts';
-import { fetchCrunchyrollEpisode } from './crunchyroll-api.ts';
+import { fetchCrunchyrollEpisode, fetchCrunchyrollSeasonStart } from './crunchyroll-api.ts';
 import {
   addEvent,
   getAuth,
@@ -31,6 +35,16 @@ interface Resolved {
   show: string;
   season: number | null;
   episode: number | null;
+  /** Para ubicar el capítulo en la temporada correcta de AniList (solo Crunchyroll). */
+  hint: EpisodeHint | null;
+}
+
+/** Si la temporada de Crunchyroll sigue la numeración de la anterior (13, 14...), el número desde 1. */
+async function seasonRelative(seasonId: string | null, n: number | null): Promise<{ number: number | null; absolute: number | null }> {
+  if (!seasonId || n === null) return { number: n, absolute: null };
+  const start = await fetchCrunchyrollSeasonStart(seasonId).catch(() => null);
+  if (start === null || start <= 1 || n < start) return { number: n, absolute: null };
+  return { number: n - (start - 1), absolute: n };
 }
 
 async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
@@ -41,17 +55,20 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
       show: payload.show,
       season: payload.season,
       episode: payload.season === null ? 1 : payload.episode,
+      hint: null,
     };
   }
   const info = await fetchCrunchyrollEpisode(payload.episodeId).catch(() => null);
   if (info) {
     const season = info.kind === 'movie' ? null : (info.seasonNumber ?? 1);
+    const { number, absolute } = info.kind === 'movie' ? { number: 1, absolute: null } : await seasonRelative(info.seasonId, info.episodeNumber);
     return {
       doneKey: `crunchyroll:${payload.episodeId}`,
       mappingKey: `cr:${info.seriesId ?? normalizeTitle(info.seriesTitle)}|${season ?? 'single'}`,
       show: info.seriesTitle,
       season,
-      episode: info.episodeNumber,
+      episode: number,
+      hint: info.kind === 'movie' ? null : { title: info.episodeTitle, number, absolute, seasonTitle: info.seasonTitle },
     };
   }
   if (!payload.fallback) return null;
@@ -61,6 +78,7 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
     show: payload.fallback.seriesTitle,
     season: 1,
     episode: payload.fallback.episodeNumber,
+    hint: { title: payload.fallback.episodeTitle ?? null, number: payload.fallback.episodeNumber, seasonTitle: null },
   };
 }
 
@@ -76,15 +94,48 @@ async function findMapping(r: Resolved, token: string): Promise<Mapping | null> 
     await setMapping(r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
     return null;
   }
-  const mapping: Mapping = {
-    mediaId: candidate.media.id,
-    title: displayTitle(candidate.media),
-    episodes: candidate.media.episodes,
-    siteUrl: candidate.media.siteUrl,
-    cover: candidate.media.coverImage.large,
-  };
+  const mapping = toMapping(candidate.media);
   await setMapping(r.mappingKey, mapping);
   return mapping;
+}
+
+/** Animes con su lista de episodios, para no pedirlos en cada capítulo. */
+const episodeCache = new Map<number, { at: number; media: Promise<Media> }>();
+const EPISODE_CACHE_MS = 6 * 60 * 60 * 1000;
+
+function cachedMediaWithEpisodes(id: number, token: string): Promise<Media> {
+  const hit = episodeCache.get(id);
+  if (hit && Date.now() - hit.at < EPISODE_CACHE_MS) return hit.media;
+  const media = fetchMediaWithEpisodes(id, token);
+  episodeCache.set(id, { at: Date.now(), media });
+  media.catch(() => episodeCache.delete(id));
+  return media;
+}
+
+const toMapping = (m: Media): Mapping => ({
+  mediaId: m.id,
+  title: displayTitle(m),
+  episodes: m.episodes,
+  siteUrl: m.siteUrl,
+  cover: m.coverImage.large,
+});
+
+/**
+ * La temporada de AniList y el número que le corresponden al capítulo. Crunchyroll
+ * a veces corta las temporadas distinto: lo ubicamos por el nombre del capítulo
+ * o, si no, por el número (pasando a la secuela si se pasa del total).
+ */
+async function place(r: Resolved, mapping: Mapping, token: string): Promise<{ mapping: Mapping; episode: number | null }> {
+  if (!r.hint) return { mapping, episode: r.episode };
+  try {
+    const anchor = await cachedMediaWithEpisodes(mapping.mediaId, token);
+    const placed = await placeEpisode(anchor, r.hint, (id) => cachedMediaWithEpisodes(id, token));
+    if (!placed) return { mapping, episode: r.episode };
+    return { mapping: toMapping(placed.media), episode: placed.episode };
+  } catch {
+    // AniList no respondió: seguimos con lo que sabemos.
+    return { mapping, episode: r.episode };
+  }
 }
 
 const CONNECT = 'Abrí tu app de Anime Tracker una vez para conectar la extensión con AniList.';
@@ -158,8 +209,10 @@ export async function handleWatched(payload: WatchedPayload): Promise<TrackResul
       await trackUnmatched(r, payload.source);
       return notFound();
     }
-    Object.assign(event, { mediaTitle: mapping.title, mediaUrl: mapping.siteUrl, cover: mapping.cover });
-    return await registerEpisode(auth, mapping, r.episode, finish);
+    const placed = await place(r, mapping, auth.token);
+    event.episode = placed.episode;
+    Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
+    return await registerEpisode(auth, placed.mapping, placed.episode, finish);
   } catch (err) {
     return finish('error', `Error al guardar: ${(err as Error).message}`, false);
   }

@@ -28,7 +28,7 @@ describe('readNetflixTitle', () => {
 describe('readCrunchyrollPage', () => {
   it('lee la serie y el número del encabezado', () => {
     const d = doc('<a href="/series/GG5H5XQX4/frieren"><h4>Frieren</h4></a><h1>E8 - Frieren el entierro</h1>');
-    expect(readCrunchyrollPage(d)).toEqual({ seriesTitle: 'Frieren', episodeNumber: 8 });
+    expect(readCrunchyrollPage(d)).toEqual({ seriesTitle: 'Frieren', episodeNumber: 8, episodeTitle: 'Frieren el entierro' });
   });
   it('devuelve null sin serie', () => {
     expect(readCrunchyrollPage(doc('<h1>E1</h1>'))).toBeNull();

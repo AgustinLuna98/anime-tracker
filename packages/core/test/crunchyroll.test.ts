@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crunchyrollEpisodeInfo, extractHistoryItems, groupCrunchyrollHistory, reviveWatchGroups } from '../src/index.ts';
+import { crunchyrollEpisodeInfo, crunchyrollSeasonStart, extractHistoryItems, groupCrunchyrollHistory, reviveWatchGroups } from '../src/index.ts';
 
 const v2 = (series: string, season: number, ep: number, extra: Record<string, unknown> = {}) => ({
   id: `h${series}${season}${ep}`,
@@ -85,5 +85,13 @@ describe('groupCrunchyrollHistory', () => {
     const groups = groupCrunchyrollHistory([v2('Show', 1, 1)]);
     const revived = reviveWatchGroups(JSON.parse(JSON.stringify(groups)));
     expect(revived[0]!.lastWatched).toBeInstanceOf(Date);
+  });
+});
+
+describe('crunchyrollSeasonStart', () => {
+  it('devuelve el primer número de la temporada', () => {
+    const body = { data: [14, 13, 15].map((n) => ({ id: `E${n}`, title: `Ep ${n}`, series_title: 'X', episode_number: n })) };
+    expect(crunchyrollSeasonStart(body)).toBe(13);
+    expect(crunchyrollSeasonStart({ data: [] })).toBeNull();
   });
 });

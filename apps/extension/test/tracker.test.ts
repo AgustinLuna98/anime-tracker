@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   fetchListEntry: vi.fn(),
   saveEntry: vi.fn(),
   fetchCrunchyrollEpisode: vi.fn(),
+  fetchCrunchyrollSeasonStart: vi.fn(),
+  fetchMediaWithEpisodes: vi.fn(),
 }));
 
 vi.mock('@anime-tracker/core', async (importOriginal) => ({
@@ -16,8 +18,12 @@ vi.mock('@anime-tracker/core', async (importOriginal) => ({
   fetchMedia: api.fetchMedia,
   fetchListEntry: api.fetchListEntry,
   saveEntry: api.saveEntry,
+  fetchMediaWithEpisodes: api.fetchMediaWithEpisodes,
 }));
-vi.mock('../lib/crunchyroll-api.ts', () => ({ fetchCrunchyrollEpisode: api.fetchCrunchyrollEpisode }));
+vi.mock('../lib/crunchyroll-api.ts', () => ({
+  fetchCrunchyrollEpisode: api.fetchCrunchyrollEpisode,
+  fetchCrunchyrollSeasonStart: api.fetchCrunchyrollSeasonStart,
+}));
 
 const { handleWatched, pickAnime, dismissUnmatched, searchChoices } = await import('../lib/tracker.ts');
 const { getEvents, getMapping, getUnmatched, setAuth, setMapping } = await import('../lib/storage.ts');
@@ -97,6 +103,7 @@ describe('handleWatched', () => {
       kind: 'episode',
       seriesId: 'S1',
       seriesTitle: 'Frieren',
+      seasonId: null,
       seasonNumber: 1,
       seasonTitle: null,
       episodeNumber: 40,
@@ -107,6 +114,67 @@ describe('handleWatched', () => {
     const r = await handleWatched({ source: 'crunchyroll', episodeId: 'G1', fallback: null });
     expect(r.ok).toBe(false);
     expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('temporadas de Crunchyroll', () => {
+  const eps = (...titles: string[]) => titles.map((title) => ({ title, thumbnail: null, url: null, site: 'Crunchyroll' }));
+  const s1: Media = {
+    ...media(10, 'Shingeki', 12),
+    streamingEpisodes: eps('Episode 1 - To You', 'Episode 2 - That Day'),
+    relations: { edges: [{ relationType: 'SEQUEL', node: { id: 11, format: 'TV', type: 'ANIME' } }] },
+  };
+  const s2: Media = {
+    ...media(11, 'Shingeki Season 2', 12),
+    streamingEpisodes: eps('Episode 13 - Beast Titan', 'Episode 14 - I\'m Home'),
+    relations: { edges: [{ relationType: 'PREQUEL', node: { id: 10, format: 'TV', type: 'ANIME' } }] },
+  };
+  const cr = (episodeNumber: number, episodeTitle: string | null, seasonNumber = 1) => ({
+    episodeId: `G${episodeNumber}`,
+    kind: 'episode',
+    seriesId: 'S1',
+    seriesTitle: 'Shingeki',
+    seasonId: `SEASON${seasonNumber}`,
+    seasonNumber,
+    seasonTitle: null,
+    episodeNumber,
+    episodeTitle,
+    durationMs: null,
+  });
+
+  beforeEach(() => {
+    api.searchAnime.mockResolvedValue([s1]);
+    api.fetchMedia.mockImplementation(async (id: number) => (id === 10 ? s1 : s2));
+    api.fetchMediaWithEpisodes.mockImplementation(async (id: number) => (id === 10 ? s1 : s2));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+  });
+
+  it('por el nombre del capítulo marca la temporada de AniList que corresponde', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(14, "I'm Home"));
+    const r = await handleWatched({ source: 'crunchyroll', episodeId: 'G14', fallback: null });
+    expect(r).toMatchObject({ ok: true, message: 'Shingeki Season 2: ep 2 marcado como visto.' });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 11, progress: 2, status: 'CURRENT' });
+    expect((await getEvents())[0]).toMatchObject({ episode: 2, mediaTitle: 'Shingeki Season 2' });
+  });
+
+  it('si la temporada 2 de Crunchyroll arranca en el 13, el 14 es el ep 2', async () => {
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(13);
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(14, null, 2));
+    await handleWatched({ source: 'crunchyroll', episodeId: 'G14', fallback: null });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 11, progress: 2, status: 'CURRENT' });
+  });
+
+  it('sin nombre, un número que pasa el total sigue en la secuela', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(15, null));
+    await handleWatched({ source: 'crunchyroll', episodeId: 'G15', fallback: null });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 11, progress: 3, status: 'CURRENT' });
+  });
+
+  it('si AniList no responde, marca como antes', async () => {
+    api.fetchMediaWithEpisodes.mockRejectedValue(new Error('429'));
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(5, 'Something'));
+    await handleWatched({ source: 'crunchyroll', episodeId: 'G5', fallback: null });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 10, progress: 5, status: 'CURRENT' });
   });
 });
 
