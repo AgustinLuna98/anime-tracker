@@ -72,3 +72,14 @@ describe('groupNetflixHistory', () => {
     expect(groupNetflixHistory(parseNetflixCsv(csv))[0]!.watched).toBe(8);
   });
 });
+
+describe('parseNetflixEpisodeLabel', () => {
+  it('lee la etiqueta del reproductor', async () => {
+    const { parseNetflixEpisodeLabel } = await import('../src/index.ts');
+    expect(parseNetflixEpisodeLabel('T2:E5')).toEqual({ season: 2, episode: 5 });
+    expect(parseNetflixEpisodeLabel('S1:E12')).toEqual({ season: 1, episode: 12 });
+    expect(parseNetflixEpisodeLabel('Temp. 3 Ep. 4')).toEqual({ season: 3, episode: 4 });
+    expect(parseNetflixEpisodeLabel('Ep. 7')).toEqual({ season: 1, episode: 7 });
+    expect(parseNetflixEpisodeLabel('Tráiler')).toBeNull();
+  });
+});

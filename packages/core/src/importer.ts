@@ -1,7 +1,7 @@
 import type { ListProgress, SaveEntryInput } from './anilist/api.ts';
 import type { Media, MediaListStatus } from './anilist/types.ts';
 import { AUTO_SELECT_SCORE, MIN_MATCH_SCORE, rankCandidates } from './matching.ts';
-import type { NetflixGroup } from './netflix.ts';
+import type { WatchGroup } from './watch.ts';
 
 export interface ImportCandidate {
   key: string;
@@ -48,7 +48,7 @@ export async function findSeason(
 }
 
 export async function buildImportCandidates(
-  groups: NetflixGroup[],
+  groups: WatchGroup[],
   deps: ImportDeps,
   onProgress?: (done: number, total: number) => void,
 ): Promise<ImportCandidate[]> {

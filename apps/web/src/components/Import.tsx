@@ -10,14 +10,21 @@ import {
   searchAnime,
   type ImportCandidate,
   type Media,
+  type WatchGroup,
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { EXTENSION_ZIP, requestCrunchyrollHistory, useExtension } from '../extension.ts';
 import { formatDate, plural } from '../format.ts';
 import { useSession } from '../session.tsx';
 
+type Source = 'netflix' | 'crunchyroll';
+
+const SOURCE_LABEL: Record<Source, string> = { netflix: 'Netflix', crunchyroll: 'Crunchyroll' };
+
 type Phase =
   | { name: 'upload'; error?: string }
+  | { name: 'fetching' }
   | { name: 'matching'; done: number; total: number }
   | { name: 'review' }
   | { name: 'saving'; done: number; total: number }
@@ -29,6 +36,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState<Phase>({ name: 'upload' });
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
+  const [source, setSource] = useState<Source>('netflix');
 
   async function handleFile(file: File) {
     const rows = parseNetflixCsv(await file.text());
@@ -37,6 +45,30 @@ export default function Import({ onDone }: { onDone: () => void }) {
       setPhase({ name: 'upload', error: 'No encontré títulos en ese archivo. ¿Es el CSV de "Actividad de visualización"?' });
       return;
     }
+    await handleGroups(groups, 'netflix');
+  }
+
+  async function handleCrunchyroll() {
+    setPhase({ name: 'fetching' });
+    try {
+      const { groups, total } = await requestCrunchyrollHistory();
+      if (!groups.length) {
+        setPhase({
+          name: 'upload',
+          error: total
+            ? `Leí ${plural(total, 'registro')} de tu historial pero ningún episodio terminado.`
+            : 'Tu historial de Crunchyroll está vacío (o no pude leerlo).',
+        });
+        return;
+      }
+      await handleGroups(groups, 'crunchyroll');
+    } catch (err) {
+      setPhase({ name: 'upload', error: (err as Error).message });
+    }
+  }
+
+  async function handleGroups(groups: WatchGroup[], from: Source) {
+    setSource(from);
     setPhase({ name: 'matching', done: 0, total: groups.length });
     try {
       const result = await buildImportCandidates(
@@ -74,7 +106,19 @@ export default function Import({ onDone }: { onDone: () => void }) {
     setPhase({ name: 'done', saved: plans.length - failed.length, skipped: selected - plans.length, failed });
   }
 
-  if (phase.name === 'upload') return <Upload error={phase.error} onFile={handleFile} />;
+  if (phase.name === 'upload')
+    return <Sources error={phase.error} onFile={handleFile} onCrunchyroll={handleCrunchyroll} />;
+
+  if (phase.name === 'fetching')
+    return (
+      <div className="mx-auto max-w-md py-16 text-center">
+        <p className="text-lg font-medium">Leyendo tu historial de Crunchyroll…</p>
+        <p className="mt-1 text-sm text-muted">
+          Si no tenías Crunchyroll abierto, la extensión lo abre un momento en otra pestaña para conectarse.
+        </p>
+        <div className="mx-auto mt-5 h-2 w-40 animate-pulse rounded-full bg-accent/50" />
+      </div>
+    );
 
   if (phase.name === 'matching' || phase.name === 'saving')
     return (
@@ -131,7 +175,12 @@ export default function Import({ onDone }: { onDone: () => void }) {
 
       <ul className="space-y-2">
         {rows.map((c) => (
-          <CandidateRow key={c.key} candidate={c} onChange={(patch) => update(c.key, patch)} />
+          <CandidateRow
+            key={c.key}
+            candidate={c}
+            sourceLabel={SOURCE_LABEL[source]}
+            onChange={(patch) => update(c.key, patch)}
+          />
         ))}
       </ul>
 
@@ -151,56 +200,130 @@ export default function Import({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Upload({ error, onFile }: { error?: string; onFile: (f: File) => void }) {
+function Sources({
+  error,
+  onFile,
+  onCrunchyroll,
+}: {
+  error?: string;
+  onFile: (f: File) => void;
+  onCrunchyroll: () => void;
+}) {
   const [dragging, setDragging] = useState(false);
+  const extension = useExtension();
   return (
-    <div className="mx-auto max-w-xl py-6">
-      <h2 className="text-lg font-semibold">Importar historial de Netflix</h2>
-      <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-muted">
-        <li>
-          Abrí{' '}
-          <a className="text-accent underline" href="https://www.netflix.com/viewingactivity" target="_blank" rel="noreferrer">
-            netflix.com/viewingactivity
-          </a>{' '}
-          (Cuenta → tu perfil → Actividad de visualización).
-        </li>
-        <li>
-          Bajá hasta el final y tocá <b className="text-white">Descargar todo</b>. Te baja un archivo .csv.
-        </li>
-        <li>Subilo acá. Nada sale de tu navegador salvo las búsquedas a AniList.</li>
-      </ol>
+    <div className="mx-auto max-w-4xl py-4">
+      <h2 className="text-lg font-semibold">Importar historial</h2>
+      <p className="text-sm text-muted">
+        Trae lo que ya viste. Podés importar las dos plataformas: nunca se baja un progreso que ya tengas.
+      </p>
+      {error && <p className="mt-3 rounded-xl bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>}
 
-      <label
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          const file = e.dataTransfer.files[0];
-          if (file) onFile(file);
-        }}
-        className={`mt-6 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition ${
-          dragging ? 'border-accent bg-accent/5' : 'border-line hover:border-muted'
-        }`}
-      >
-        <span className="font-medium">Elegí o arrastrá el archivo NetflixViewingHistory.csv</span>
-        <span className="mt-1 text-sm text-muted">Solo se importan los títulos que existan en AniList</span>
-        <input
-          type="file"
-          accept=".csv,text/csv"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onFile(file);
-            e.target.value = '';
-          }}
-        />
-      </label>
-      {error && <p className="mt-3 text-sm text-red-300">{error}</p>}
-      <p className="mt-6 text-xs text-muted">La importación de Crunchyroll llega con la extensión del navegador.</p>
+      <div className="mt-5 grid gap-4 md:grid-cols-2">
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <h3 className="font-semibold">Netflix</h3>
+          <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted">
+            <li>
+              Abrí{' '}
+              <a className="text-accent underline" href="https://www.netflix.com/viewingactivity" target="_blank" rel="noreferrer">
+                netflix.com/viewingactivity
+              </a>
+              .
+            </li>
+            <li>
+              Abajo de todo tocá <b className="text-white">Descargar todo</b>.
+            </li>
+            <li>Subí el archivo .csv acá.</li>
+          </ol>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              const file = e.dataTransfer.files[0];
+              if (file) onFile(file);
+            }}
+            className={`mt-4 flex flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
+              dragging ? 'border-accent bg-accent/5' : 'border-line hover:border-muted'
+            }`}
+          >
+            <span className="font-medium">Elegí o arrastrá NetflixViewingHistory.csv</span>
+            <span className="mt-1 text-xs text-muted">Nada sale de tu navegador salvo las búsquedas a AniList</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onFile(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </section>
+
+        <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
+          <h3 className="flex items-center gap-2 font-semibold">
+            Crunchyroll
+            {extension.installed && (
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-normal text-emerald-300">
+                Extensión {extension.version}
+              </span>
+            )}
+          </h3>
+          {extension.installed ? (
+            <>
+              <p className="mt-2 text-sm text-muted">
+                La extensión lee tu historial usando la sesión de Crunchyroll de este navegador. Tenés que tener la
+                sesión iniciada en crunchyroll.com.
+              </p>
+              <button
+                onClick={onCrunchyroll}
+                className="bg-accent-gradient mt-auto rounded-xl px-4 py-3 font-medium text-white"
+              >
+                Importar desde Crunchyroll
+              </button>
+              <p className="mt-3 text-xs text-muted">
+                ¿Hay una versión nueva?{' '}
+                <a className="text-accent underline" href={EXTENSION_ZIP} download>
+                  Descargala
+                </a>
+                , reemplazá la carpeta y tocá ↻ en chrome://extensions.
+              </p>
+            </>
+          ) : (
+            <ExtensionInstall />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export function ExtensionInstall() {
+  return (
+    <div className="mt-2 text-sm text-muted">
+      <p>Necesitás la extensión para Chrome, Edge o Brave. También marca solos los episodios mientras mirás.</p>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+        <li>
+          <a className="text-accent underline" href={EXTENSION_ZIP} download>
+            Descargá la extensión
+          </a>{' '}
+          y descomprimí el .zip en una carpeta que no vayas a borrar.
+        </li>
+        <li>
+          Abrí <code className="rounded bg-surface-2 px-1 text-white">chrome://extensions</code> y activá el{' '}
+          <b className="text-white">Modo de desarrollador</b> (arriba a la derecha).
+        </li>
+        <li>
+          Tocá <b className="text-white">Cargar descomprimida</b> y elegí esa carpeta.
+        </li>
+        <li>Recargá esta página.</li>
+      </ol>
     </div>
   );
 }
@@ -212,7 +335,15 @@ function confidence(c: ImportCandidate): { label: string; cls: string } {
   return { label: 'Baja', cls: 'bg-red-500/15 text-red-300' };
 }
 
-function CandidateRow({ candidate: c, onChange }: { candidate: ImportCandidate; onChange: (p: Partial<ImportCandidate>) => void }) {
+function CandidateRow({
+  candidate: c,
+  sourceLabel,
+  onChange,
+}: {
+  candidate: ImportCandidate;
+  sourceLabel: string;
+  onChange: (p: Partial<ImportCandidate>) => void;
+}) {
   const { token } = useSession();
   const [searching, setSearching] = useState(false);
   const [term, setTerm] = useState(c.show);
@@ -253,7 +384,7 @@ function CandidateRow({ candidate: c, onChange }: { candidate: ImportCandidate; 
         )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm text-muted">
-            Netflix: <span className="text-white">{c.show}</span>
+            {sourceLabel}: <span className="text-white">{c.show}</span>
             {c.season !== null ? ` · Temporada ${c.season}` : ' · Película'}
             {c.lastWatched && <span className="hidden sm:inline"> · {formatDate(c.lastWatched)}</span>}
           </p>

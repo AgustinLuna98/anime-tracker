@@ -1,6 +1,7 @@
-import { anilistRequest } from './client.ts';
+import { AniListError, anilistRequest } from './client.ts';
 import {
   COMPLETED_QUERY,
+  LIST_ENTRY_QUERY,
   LIST_PROGRESS_QUERY,
   MEDIA_QUERY,
   SAVE_ENTRY_MUTATION,
@@ -40,6 +41,17 @@ export interface ListProgress {
 export async function fetchListProgress(token: string, userId: number): Promise<Map<number, ListProgress>> {
   const entries = flatten(await anilistRequest<Collection<ListProgress>>(LIST_PROGRESS_QUERY, { userId }, token));
   return new Map(entries.map((e) => [e.mediaId, e]));
+}
+
+/** La entrada de un anime en tu lista, o null si no está. */
+export async function fetchListEntry(token: string, userId: number, mediaId: number): Promise<ListProgress | null> {
+  try {
+    const data = await anilistRequest<{ MediaList: ListProgress | null }>(LIST_ENTRY_QUERY, { userId, mediaId }, token);
+    return data.MediaList;
+  } catch (err) {
+    if (err instanceof AniListError && err.status === 404) return null;
+    throw err;
+  }
 }
 
 export async function searchAnime(search: string, token?: string | null, perPage = 6): Promise<Media[]> {
