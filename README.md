@@ -9,6 +9,10 @@ como app desde el navegador) y no necesita servidor: tu lista se guarda en
 
 - **Siguiendo:** cada anime con la miniatura del próximo episodio, en cuál
   quedaste, cuántos te faltan, cuándo sale el próximo y un botón "Vi el ep N".
+- **Recomendaciones:** filas para elegir qué ver: "Para vos" (según los
+  géneros que más mirás), "Para retomar" (lo que dejaste por la mitad) y una
+  por cada género principal. Filtros por puntaje de AniList y por doblaje en
+  español; "Quiero verlo" lo agrega a tus pendientes en AniList.
 - **Completados:** grilla de portadas.
 - **Importar:** subís el CSV de "Actividad de visualización" de Netflix, la app
   busca cada serie y temporada en AniList, te deja revisar las coincidencias y
@@ -16,6 +20,7 @@ como app desde el navegador) y no necesita servidor: tu lista se guarda en
 
 - **Extensión del navegador** (Chrome, Edge, Brave):
   - Importa tu historial de Crunchyroll desde la pantalla Importar.
+  - En Recomendaciones, dice si el doblaje de Crunchyroll es latino o de España.
   - Mientras mirás en Crunchyroll o Netflix, cuando pasás el 85 % del
     episodio lo marca en AniList y te avisa con un cartelito.
 
@@ -71,6 +76,30 @@ Cómo funciona:
 
 El workflow publica el zip junto a la app como `anime-tracker-extension.zip`,
 y la pantalla Importar tiene el link y los pasos para instalarla.
+
+## Recomendaciones
+
+- **Cómo se arman:** la app lee tu lista completa de AniList y calcula cuánto
+  pesa cada género (completado = 1; a medias según cuánto viste; abandonados y
+  pendientes no cuentan; si ponés puntaje, multiplica). "Para vos" mezcla las
+  recomendaciones de AniList de tus 10 favoritos con los mejor puntuados de tus
+  géneros, ordenados primero por cuánto se parecen a lo que mirás. Nunca
+  recomienda algo que terminaste, que estás viendo, ni una secuela de algo que
+  no terminaste.
+- **Consultas:** son unas 5 a AniList por cálculo (perfil, géneros,
+  recomendaciones y actores de voz), respetando el límite de 30 por minuto. El
+  resultado se guarda 12 horas en el navegador o hasta que cambie tu lista;
+  "Actualizar" lo recalcula.
+- **Doblaje:** sin extensión (por ejemplo en el celu) se usa AniList: si el
+  anime tiene actores de voz en español sale "Doblaje en español" (no distingue
+  latino de España). Con la extensión 0.2.0 o más nueva se consulta Crunchyroll
+  por temporada: "Doblaje latino" (`es-419`) o "Doblaje España" (`es-ES`); si
+  no se puede saber la temporada, usa el dato de la serie y lo aclara con
+  "(serie)". La extensión no abre Crunchyroll sola: usa la sesión si ya lo
+  tenés abierto y una caché de 7 días; para el resto está el botón "Consultar
+  doblajes en Crunchyroll". Los endpoints de Crunchyroll
+  (`/content/v2/cms/series/{id}/seasons`, `/content/v2/discover/search`) son
+  internos y pueden cambiar: si algo deja de andar, la marca cae a AniList.
 
 ## Publicar gratis en GitHub Pages
 
