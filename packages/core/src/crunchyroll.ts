@@ -42,6 +42,7 @@ export interface CrunchyrollEpisodeInfo {
   kind: 'episode' | 'movie';
   seriesId: string | null;
   seriesTitle: string;
+  seasonId: string | null;
   seasonNumber: number | null;
   seasonTitle: string | null;
   episodeNumber: number | null;
@@ -60,6 +61,7 @@ export function crunchyrollEpisodeInfo(panel: CrPanel | null | undefined): Crunc
       kind: 'movie',
       seriesId: null,
       seriesTitle: title,
+      seasonId: null,
       seasonNumber: null,
       seasonTitle: null,
       episodeNumber: 1,
@@ -80,12 +82,26 @@ export function crunchyrollEpisodeInfo(panel: CrPanel | null | undefined): Crunc
     kind: 'episode',
     seriesId: meta.series_id ?? null,
     seriesTitle,
+    seasonId: meta.season_id ?? null,
     seasonNumber: typeof meta.season_number === 'number' && meta.season_number > 0 ? meta.season_number : null,
     seasonTitle: meta.season_title ?? null,
     episodeNumber,
     episodeTitle: panel.title ?? null,
     durationMs: meta.duration_ms ?? null,
   };
+}
+
+/**
+ * El número del primer episodio de una temporada (la lista de
+ * /content/v2/cms/seasons/ID/episodes). Algunas temporadas siguen la numeración
+ * de la anterior (13, 14...): con esto sabemos que el 13 es el primero.
+ */
+export function crunchyrollSeasonStart(body: unknown): number | null {
+  const items = extractHistoryItems(body) as CrPanel[];
+  const nums = items
+    .map((item) => crunchyrollEpisodeInfo(item)?.episodeNumber ?? null)
+    .filter((n): n is number => n !== null && Number.isInteger(n) && n >= 0);
+  return nums.length ? Math.min(...nums) : null;
 }
 
 /** Lo damos por visto si Crunchyroll lo marca o si llegaste al 85 %. */

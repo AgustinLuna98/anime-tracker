@@ -73,6 +73,13 @@ Cómo funciona:
 - Cada serie se busca una vez en AniList y queda asociada. Si no hay una
   coincidencia segura (o no es anime) no se marca nada. "Reiniciar
   asociaciones" en el popup borra esas asociaciones.
+- **Temporadas de Crunchyroll (extensión 0.4.0):** Crunchyroll y AniList no
+  cortan las temporadas igual (la "parte 2" puede venir como Season 1 ep 13, o
+  una temporada arranca en el 13). Para cada capítulo la extensión compara su
+  nombre (en inglés) con los `streamingEpisodes` de AniList de la temporada
+  asociada y de sus secuelas y precuelas, y lo marca en la que aparece. Si
+  AniList no tiene esa lista, usa el número: cuenta desde el primer episodio
+  de la temporada de Crunchyroll y, si pasa el total, sigue en la secuela.
 
 El workflow publica el zip junto a la app como `anime-tracker-extension.zip`,
 y la pantalla Importar tiene el link y los pasos para instalarla.

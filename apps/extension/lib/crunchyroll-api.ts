@@ -1,5 +1,6 @@
 import {
   crunchyrollEpisodeInfo,
+  crunchyrollSeasonStart,
   extractHistoryItems,
   type CrPanel,
   type CrunchyrollEpisodeInfo,
@@ -193,6 +194,22 @@ export function fetchCrunchyrollEpisode(episodeId: string): Promise<CrunchyrollE
     const panel = (body as { data?: CrPanel[] } | null)?.data?.[0];
     return crunchyrollEpisodeInfo(panel);
   });
+}
+
+const seasonStarts = new Map<string, number | null>();
+
+/** Número del primer episodio de una temporada de Crunchyroll (se guarda mientras viva el service worker). */
+export async function fetchCrunchyrollSeasonStart(seasonId: string): Promise<number | null> {
+  if (seasonStarts.has(seasonId)) return seasonStarts.get(seasonId) ?? null;
+  const start = await withAuth(async (a) => {
+    const { status, body } = await getJson(
+      `https://www.crunchyroll.com/content/v2/cms/seasons/${encodeURIComponent(seasonId)}/episodes?locale=en-US`,
+      a,
+    );
+    return status === 200 ? crunchyrollSeasonStart(body) : null;
+  });
+  seasonStarts.set(seasonId, start);
+  return start;
 }
 
 /**

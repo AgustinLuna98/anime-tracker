@@ -31,11 +31,17 @@ export function readNetflixTitle(doc: Document = document): NetflixInfo | null {
 /** Lo que se ve en la página de Crunchyroll, por si su API no responde. */
 export function readCrunchyrollPage(
   doc: Document = document,
-): { seriesTitle: string; episodeNumber: number | null } | null {
+): { seriesTitle: string; episodeNumber: number | null; episodeTitle: string | null } | null {
   const series =
     doc.querySelector('a[href*="/series/"] h4')?.textContent ?? doc.querySelector('a[href*="/series/"]')?.textContent ?? null;
   if (!series?.trim()) return null;
-  const heading = doc.querySelector('h1')?.textContent ?? '';
+  const heading = doc.querySelector('h1')?.textContent?.trim() ?? '';
   const number = /^\s*(?:E|Ep\.?)\s*(\d+)/i.exec(heading)?.[1];
-  return { seriesTitle: series.trim(), episodeNumber: number ? Number(number) : parseEpisodeNumber(heading) };
+  // "E8 - Nombre del capítulo": lo que va después del guion es el nombre.
+  const title = /^\s*(?:E|Ep\.?|Episode)\s*\d+(?:\.\d+)?\s*[-–—]\s*(.+)$/i.exec(heading)?.[1]?.trim() || null;
+  return {
+    seriesTitle: series.trim(),
+    episodeNumber: number ? Number(number) : parseEpisodeNumber(heading),
+    episodeTitle: title,
+  };
 }

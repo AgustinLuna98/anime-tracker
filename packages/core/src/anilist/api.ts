@@ -3,6 +3,7 @@ import {
   COMPLETED_QUERY,
   LIST_ENTRY_QUERY,
   LIST_PROGRESS_QUERY,
+  MEDIA_EPISODES_QUERY,
   MEDIA_QUERY,
   SAVE_ENTRY_MUTATION,
   SEARCH_QUERY,
@@ -61,6 +62,12 @@ export async function searchAnime(search: string, token?: string | null, perPage
 
 export async function fetchMedia(id: number, token?: string | null): Promise<Media> {
   const data = await anilistRequest<{ Media: Media }>(MEDIA_QUERY, { id }, token);
+  return data.Media;
+}
+
+/** Un anime con sus episodios y relaciones (para ubicar un capítulo en la temporada correcta). */
+export async function fetchMediaWithEpisodes(id: number, token?: string | null): Promise<Media> {
+  const data = await anilistRequest<{ Media: Media }>(MEDIA_EPISODES_QUERY, { id }, token);
   return data.Media;
 }
 

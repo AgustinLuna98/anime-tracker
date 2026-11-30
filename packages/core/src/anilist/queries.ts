@@ -88,6 +88,18 @@ export const MEDIA_QUERY = /* GraphQL */ `
   ${MEDIA_FIELDS}
 `;
 
+/** Como MEDIA_QUERY pero con la lista de episodios, para ubicar un capítulo por su nombre. */
+export const MEDIA_EPISODES_QUERY = /* GraphQL */ `
+  query MediaEpisodes($id: Int) {
+    Media(id: $id, type: ANIME) {
+      ...MediaFields
+      streamingEpisodes { title thumbnail url site }
+      relations { edges { relationType node { id format type } } }
+    }
+  }
+  ${MEDIA_FIELDS}
+`;
+
 export const SAVE_ENTRY_MUTATION = /* GraphQL */ `
   mutation SaveEntry($mediaId: Int, $status: MediaListStatus, $progress: Int) {
     SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress) {

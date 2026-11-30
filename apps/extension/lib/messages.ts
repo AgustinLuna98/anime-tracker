@@ -6,7 +6,7 @@ export type WatchedPayload =
       source: 'crunchyroll';
       episodeId: string;
       /** Lo que se pudo leer de la página, por si la API de Crunchyroll falla. */
-      fallback: { seriesTitle: string; episodeNumber: number | null } | null;
+      fallback: { seriesTitle: string; episodeNumber: number | null; episodeTitle?: string | null } | null;
     }
   | {
       source: 'netflix';
