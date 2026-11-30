@@ -8,6 +8,7 @@ import {
   genresToFetch,
   isRecommendable,
   passesScore,
+  resumeReason,
   seasonIndex,
   type ProfileEntry,
   type RecMedia,
@@ -200,6 +201,13 @@ describe('buildRows', () => {
     const s2 = makeRecMedia({ genres: ['Action'], ...prequel(s1.mediaId) });
     const rows = buildRows({ profile: profile({ Action: 1 }), list: [s1], recommendations: [], genreRows: { Action: [s2] } });
     expect(rows.forYou[0]!.seasonIndex).toBe(2);
+  });
+});
+
+describe('resumeReason', () => {
+  it('dice por qué capítulo vas, con "?" si no se sabe el total', () => {
+    expect(resumeReason(7, 12)).toBe('Vas por el ep 7 de 12');
+    expect(resumeReason(3, null)).toBe('Vas por el ep 3 de ?');
   });
 });
 

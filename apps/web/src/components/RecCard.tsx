@@ -1,6 +1,7 @@
-import { displayTitle, dubLabel, genreLabel, type DubBadge, type RecItem } from '@anime-tracker/core';
+import { canMarkWatched, displayTitle, dubLabel, genreLabel, type DubBadge, type ProgressUpdate, type RecItem } from '@anime-tracker/core';
 import { useState } from 'react';
 import { crunchyrollLink } from '../recommendations.ts';
+import ProgressEditor from './ProgressEditor.tsx';
 
 const BADGE_STYLE: Record<Exclude<DubBadge, null>, string> = {
   latam: 'bg-accent/15 text-accent',
@@ -15,6 +16,8 @@ export default function RecCard({
   unconfirmed,
   canPlan,
   onPlan,
+  onWatched,
+  onSaveProgress,
 }: {
   item: RecItem;
   badge: DubBadge;
@@ -24,10 +27,20 @@ export default function RecCard({
   /** Mostrar "Quiero verlo" (no en lo que ya estás viendo). */
   canPlan: boolean;
   onPlan: () => Promise<void>;
+  /** "Ya lo vi" (en las filas de cosas que no empezaste); con `update`, hasta el ep que dijiste. */
+  onWatched?: (update?: ProgressUpdate) => Promise<void>;
+  /** "Vi hasta el ep N" (en "Para retomar"). */
+  onSaveProgress?: (update: ProgressUpdate) => Promise<void>;
 }) {
   const { media } = item;
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [markError, setMarkError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // En emisión sin fecha del próximo ep no sabemos cuánto salió: "Ya lo vi" pregunta hasta qué ep.
+  const askEpisode = !!onWatched && !canMarkWatched(media);
   const title = displayTitle(media);
   const genres = media.genres.slice(0, 2).map(genreLabel).join(', ');
   const label = dubLabel(badge, badgeLevel);
@@ -43,6 +56,19 @@ export default function RecCard({
       setFailed(true);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const watched = async () => {
+    if (!onWatched) return;
+    if (askEpisode) return setEditing((open) => busy || !open);
+    setMarking(true);
+    setMarkError(null);
+    try {
+      await onWatched();
+    } catch (err) {
+      setMarkError(err instanceof Error ? err.message : String(err));
+      setMarking(false);
     }
   };
 
@@ -86,7 +112,32 @@ export default function RecCard({
         </div>
       )}
 
-      <p className="mt-1.5 line-clamp-2 text-xs text-white/75">{item.reason}</p>
+      {onSaveProgress && item.progress !== undefined ? (
+        <button
+          type="button"
+          aria-expanded={editing}
+          title="Marcar hasta qué capítulo viste"
+          disabled={busy}
+          onClick={() => setEditing((open) => !open)}
+          className="-mx-1 mt-1 rounded-md px-1 py-0.5 text-left text-xs text-white/75 hover:bg-surface-2 hover:text-white"
+        >
+          {item.reason} <span aria-hidden className="text-muted">✎</span>
+        </button>
+      ) : (
+        <p className="mt-1.5 line-clamp-2 text-xs text-white/75">{item.reason}</p>
+      )}
+      {editing && (onSaveProgress || onWatched) && (
+        <div className="mt-1.5">
+          <ProgressEditor
+            compact
+            media={media}
+            progress={item.progress ?? 0}
+            onSave={onSaveProgress ?? ((update) => onWatched!(update))}
+            onClose={() => setEditing(false)}
+            onBusyChange={setBusy}
+          />
+        </div>
+      )}
 
       <div className="mt-auto flex flex-col gap-1.5 pt-2">
         {canPlan && !item.planned && (
@@ -98,6 +149,18 @@ export default function RecCard({
             {saving ? 'Guardando…' : failed ? 'No se pudo, reintentar' : 'Quiero verlo'}
           </button>
         )}
+        {onWatched && (
+          <button
+            onClick={watched}
+            disabled={marking || busy}
+            aria-expanded={askEpisode ? editing : undefined}
+            title="Ya lo viste en otro lado: se guarda como visto y sale de las recomendaciones"
+            className="rounded-lg border border-line px-2 py-1.5 text-xs font-medium hover:bg-surface-2 disabled:opacity-50"
+          >
+            {marking ? 'Guardando…' : 'Ya lo vi'}
+          </button>
+        )}
+        {markError && <p className="text-[11px] leading-snug text-red-300">No se pudo guardar: {markError}</p>}
         {crunchyroll && (
           <a href={crunchyroll} target="_blank" rel="noreferrer" className="text-center text-xs text-muted underline-offset-2 hover:text-white hover:underline">
             Ver en Crunchyroll

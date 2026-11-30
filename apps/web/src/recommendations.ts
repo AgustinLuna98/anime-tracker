@@ -7,14 +7,20 @@ import {
   fetchRecommendationsFor,
   fetchSpanishVoices,
   genresToFetch,
+  releasedEpisodes,
+  resumeReason,
+  saveEntry,
+  watchedUpdate,
   type DubFilter,
   type DubRequestItem,
   type ProfileEntry,
+  type ProgressUpdate,
   type RecItem,
   type RecRows,
   type TasteProfile,
 } from '@anime-tracker/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const cacheKey = (userId: number) => `anime-tracker.recs.${userId}`;
@@ -86,6 +92,16 @@ function mapItems(rows: RecRows, fn: (item: RecItem) => RecItem): RecRows {
   };
 }
 
+function withoutIds(rows: RecRows, ids: Set<number>): RecRows {
+  if (ids.size === 0) return rows;
+  const keep = (item: RecItem) => !ids.has(item.media.id);
+  return {
+    forYou: rows.forYou.filter(keep),
+    resume: rows.resume.filter(keep),
+    byGenre: rows.byGenre.map((r) => ({ genre: r.genre, items: r.items.filter(keep) })),
+  };
+}
+
 export function allItems(rows: RecRows): RecItem[] {
   const seen = new Map<number, RecItem>();
   for (const item of [...rows.forYou, ...rows.resume, ...rows.byGenre.flatMap((r) => r.items)]) {
@@ -105,6 +121,10 @@ export interface RecommendationsState {
   updatedAt: number | null;
   refresh: () => void;
   markPlanned: (mediaId: number) => Promise<void>;
+  /** "Ya lo vi": lo guarda como visto (o hasta el ep que dijiste) y lo saca de todas las filas. */
+  markWatched: (mediaId: number, update?: ProgressUpdate) => Promise<void>;
+  /** "Vi hasta el ep N" en "Para retomar". */
+  updateProgress: (mediaId: number, update: ProgressUpdate) => Promise<void>;
 }
 
 export function useRecommendations(token: string, userId: number): RecommendationsState {
@@ -114,6 +134,20 @@ export function useRecommendations(token: string, userId: number): Recommendatio
   const [stage, setStage] = useState<RecStage>('profile');
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(initial?.at ?? null);
+  // Lo que marcaste en esta sesión (visto, o hasta qué ep en "Para retomar"): manda aunque un cálculo
+  // que ya estaba en curso traiga lo de antes.
+  const marked = useRef({ hidden: new Set<number>(), progress: new Map<number, number>() });
+  const [markedVersion, bumpMarked] = useReducer((n: number) => n + 1, 0);
+  const applyMarked = useCallback((r: RecRows): RecRows => {
+    const { hidden, progress } = marked.current;
+    const kept = withoutIds(r, hidden);
+    if (progress.size === 0) return kept;
+    return mapItems(kept, (i) => {
+      const p = progress.get(i.media.id);
+      return p === undefined || i.progress === undefined ? i : { ...i, progress: p, reason: resumeReason(p, i.media.episodes) };
+    });
+  }, []);
+  const queryClient = useQueryClient();
   const run = useRef(0);
   const shown = useRef(rows);
   shown.current = rows;
@@ -184,7 +218,13 @@ export function useRecommendations(token: string, userId: number): Recommendatio
         setRows(built);
 
         const at = Date.now();
-        writeCache(userId, { at, listUpdatedAt: signature, topGenres: profile.topGenres, rows: built, voices });
+        writeCache(userId, {
+          at,
+          listUpdatedAt: signature,
+          topGenres: profile.topGenres,
+          rows: applyMarked(built),
+          voices,
+        });
         setUpdatedAt(at);
         if (problems.length > 0) setError(problems[0]!);
         setStage(null);
@@ -194,7 +234,7 @@ export function useRecommendations(token: string, userId: number): Recommendatio
         setStage(null);
       }
     },
-    [token, userId],
+    [token, userId, applyMarked],
   );
 
   useEffect(() => {
@@ -215,7 +255,77 @@ export function useRecommendations(token: string, userId: number): Recommendatio
     [token, userId],
   );
 
-  return { rows, topGenres, stage, error, updatedAt, refresh: () => void load(true), markPlanned };
+  /** Cambia las filas en pantalla y en la caché. */
+  const editRows = useCallback(
+    (fn: (rows: RecRows) => RecRows) => {
+      setRows((current) => (current ? fn(current) : current));
+      const cache = readCache(userId);
+      if (cache) writeCache(userId, { ...cache, rows: fn(cache.rows) });
+    },
+    [userId],
+  );
+
+  const forget = useCallback(
+    (mediaId: number) => {
+      marked.current.hidden.add(mediaId);
+      bumpMarked();
+      editRows((r) => withoutIds(r, new Set([mediaId])));
+    },
+    [editRows],
+  );
+
+  const markWatched = useCallback(
+    async (mediaId: number, update?: ProgressUpdate) => {
+      const item = shown.current ? allItems(shown.current).find((i) => i.media.id === mediaId) : undefined;
+      if (!item) return;
+      const saved = await saveEntry(token, { mediaId, ...(update ?? watchedUpdate(item.media)) });
+      forget(mediaId);
+      void queryClient.invalidateQueries({ queryKey: ['watching'] });
+      if (saved.status === 'COMPLETED') void queryClient.invalidateQueries({ queryKey: ['completed'] });
+    },
+    [token, forget, queryClient],
+  );
+
+  const updateProgress = useCallback(
+    async (mediaId: number, update: ProgressUpdate) => {
+      const item = shown.current?.resume.find((i) => i.media.id === mediaId);
+      if (!item) return;
+      const saved = await saveEntry(token, { mediaId, ...update });
+      const released = releasedEpisodes(item.media);
+      // Como en buildRows: si la terminaste o quedaste al día, ya no hay nada para retomar.
+      if (saved.status === 'COMPLETED' || (released !== null && saved.progress >= released)) {
+        forget(mediaId);
+      } else {
+        marked.current.progress.set(mediaId, saved.progress);
+        bumpMarked();
+        editRows((r) =>
+          mapItems(r, (i) =>
+            i.media.id === mediaId
+              ? { ...i, progress: saved.progress, reason: resumeReason(saved.progress, i.media.episodes) }
+              : i,
+          ),
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: ['watching'] });
+      if (saved.status === 'COMPLETED') void queryClient.invalidateQueries({ queryKey: ['completed'] });
+    },
+    [token, forget, editRows, queryClient],
+  );
+
+  // markedVersion avisa que cambió `marked` (es una ref).
+  const visible = useMemo(() => (rows ? applyMarked(rows) : rows), [rows, markedVersion, applyMarked]);
+
+  return {
+    rows: visible,
+    topGenres,
+    stage,
+    error,
+    updatedAt,
+    refresh: () => void load(true),
+    markPlanned,
+    markWatched,
+    updateProgress,
+  };
 }
 
 /** Lo que la extensión necesita para buscar el doblaje en Crunchyroll. */

@@ -99,6 +99,11 @@ export function filterRow(items: RecItem[], pass: (item: RecItem) => boolean): R
   return items.filter(pass).slice(0, ROW_SIZE);
 }
 
+/** El motivo de "Para retomar". */
+export function resumeReason(progress: number, episodes: number | null): string {
+  return `Vas por el ep ${progress} de ${episodes ?? '?'}`;
+}
+
 function affinity(media: RecMedia, profile: TasteProfile): number {
   return Math.min(1, media.genres.reduce((sum, g) => sum + (profile.weights[g] ?? 0), 0));
 }
@@ -163,7 +168,7 @@ export function buildRows(input: {
       if (available === null || e.progress >= available) return [];
       const remaining = available - e.progress;
       const score = 0.6 * affinity(e.media, profile) + 0.4 * (1 - Math.min(remaining, 24) / 24);
-      const item = toItem(e.media, score, `Vas por el ep ${e.progress} de ${e.media.episodes ?? '?'}`);
+      const item = toItem(e.media, score, resumeReason(e.progress, e.media.episodes));
       return [{ ...item, progress: e.progress }];
     })
     .sort((a, b) => b.score - a.score);

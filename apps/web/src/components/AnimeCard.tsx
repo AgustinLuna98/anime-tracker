@@ -1,16 +1,22 @@
-import { displayTitle, findStreamingEpisode, releasedEpisodes, type MediaListEntry } from '@anime-tracker/core';
+import { displayTitle, findStreamingEpisode, releasedEpisodes, type MediaListEntry, type ProgressUpdate } from '@anime-tracker/core';
+import { useState } from 'react';
 import { plural, timeUntil } from '../format.ts';
 import ProgressBar from './ProgressBar.tsx';
+import ProgressEditor from './ProgressEditor.tsx';
 
 export default function AnimeCard({
   entry,
   onIncrement,
+  onSaveProgress,
   saving,
 }: {
   entry: MediaListEntry;
   onIncrement: () => void;
+  onSaveProgress: (update: ProgressUpdate) => Promise<void>;
   saving: boolean;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const { media, progress } = entry;
   const title = displayTitle(media);
   const total = media.episodes;
@@ -70,10 +76,18 @@ export default function AnimeCard({
 
         <div className="mt-auto space-y-1.5">
           <div className="flex items-baseline justify-between text-sm">
-            <span>
+            <button
+              type="button"
+              aria-expanded={editing}
+              title="Marcar hasta qué capítulo viste"
+              disabled={busy}
+              onClick={() => setEditing((open) => !open)}
+              className="-mx-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-2"
+            >
               <b className="text-white">{progress}</b>
               <span className="text-muted"> / {total ?? '?'} eps</span>
-            </span>
+              <span aria-hidden className="ml-1 text-xs text-muted">✎</span>
+            </button>
             <span className="text-muted">
               {remaining !== null && remaining > 0 ? `Te faltan ${plural(remaining, 'episodio')}` : finished ? '¡Completo!' : ''}
             </span>
@@ -85,6 +99,16 @@ export default function AnimeCard({
             </p>
           )}
         </div>
+
+        {editing && (
+          <ProgressEditor
+            media={media}
+            progress={progress}
+            onSave={onSaveProgress}
+            onClose={() => setEditing(false)}
+            onBusyChange={setBusy}
+          />
+        )}
 
         <div className="flex gap-2">
           <button
