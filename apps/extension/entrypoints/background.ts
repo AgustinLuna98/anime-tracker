@@ -1,9 +1,9 @@
 import { fetchViewer, groupCrunchyrollHistory, type DubInfoResponse } from '@anime-tracker/core';
 import { CrunchyrollError, fetchCrunchyrollHistory, startCrunchyrollTokenCapture } from '../lib/crunchyroll-api.ts';
 import { resolveDubInfo } from '../lib/crunchyroll-catalog.ts';
-import type { BackgroundMessage, HistoryResult, Status } from '../lib/messages.ts';
-import { clearMappings, getAuth, getEvents, setAuth } from '../lib/storage.ts';
-import { handleWatched } from '../lib/tracker.ts';
+import type { BackgroundMessage, HistoryResult, SearchResult, Status } from '../lib/messages.ts';
+import { clearMappings, getAuth, getEvents, getUnmatched, setAuth } from '../lib/storage.ts';
+import { dismissUnmatched, handleWatched, pickAnime, searchChoices } from '../lib/tracker.ts';
 
 async function handle(message: BackgroundMessage): Promise<unknown> {
   switch (message.type) {
@@ -20,7 +20,7 @@ async function handle(message: BackgroundMessage): Promise<unknown> {
     }
     case 'get-status': {
       const auth = await getAuth();
-      const status: Status = { viewer: auth?.viewer ?? null, events: await getEvents() };
+      const status: Status = { viewer: auth?.viewer ?? null, events: await getEvents(), unmatched: await getUnmatched() };
       return status;
     }
     case 'disconnect':
@@ -55,6 +55,20 @@ async function handle(message: BackgroundMessage): Promise<unknown> {
     }
     case 'episode-watched':
       return handleWatched(message.payload);
+    case 'search-anime': {
+      try {
+        const result: SearchResult = { ok: true, results: await searchChoices(message.query) };
+        return result;
+      } catch (err) {
+        const result: SearchResult = { ok: false, error: (err as Error).message };
+        return result;
+      }
+    }
+    case 'pick-anime':
+      return pickAnime(message.key, message.media);
+    case 'dismiss-unmatched':
+      await dismissUnmatched(message.key);
+      return { ok: true };
   }
 }
 

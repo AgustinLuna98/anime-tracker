@@ -1,6 +1,6 @@
 import { WATCHED_THRESHOLD } from './config.ts';
-import type { TrackResult } from './messages.ts';
-import { showToast } from './toast.ts';
+import type { AnimeChoice, BackgroundMessage, SearchResult, TrackResult } from './messages.ts';
+import { showToast, showUnmatchedToast } from './toast.ts';
 
 /** El video principal de la página (el más grande). */
 export function mainVideo(): HTMLVideoElement | null {
@@ -35,9 +35,20 @@ export function watchPlayback(opts: {
     fired.add(key);
     try {
       const result = await opts.onWatched(key);
-      if (result && !result.silent && result.message) showToast(result.message, result.ok ? 'ok' : 'warn');
+      if (result?.unmatched) showUnmatched(result.message, result.unmatched);
+      else if (result && !result.silent && result.message) showToast(result.message, result.ok ? 'ok' : 'warn');
     } catch (err) {
       showToast(`No se pudo registrar: ${(err as Error).message}`, 'warn');
     }
   }, 2000);
+}
+
+const send = <T>(message: BackgroundMessage) => browser.runtime.sendMessage(message) as Promise<T>;
+
+function showUnmatched(text: string, { key, show }: { key: string; show: string }): void {
+  showUnmatchedToast(text, show, {
+    search: (query) => send<SearchResult>({ type: 'search-anime', query }),
+    pick: (media: AnimeChoice) => send<TrackResult>({ type: 'pick-anime', key, media }),
+    dismiss: () => send<void>({ type: 'dismiss-unmatched', key }),
+  });
 }

@@ -1,5 +1,6 @@
 import { readNetflixTitle as readTitle, type NetflixInfo } from '../lib/dom.ts';
 import type { BackgroundMessage, TrackResult } from '../lib/messages.ts';
+import { installKeyGuard } from '../lib/overlay-guard.ts';
 import { mainVideo, watchPlayback } from '../lib/playback.ts';
 
 const WATCH_RE = /\/watch\/(\d+)/;
@@ -8,7 +9,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default defineContentScript({
   matches: ['https://www.netflix.com/*'],
+  // Al empezar a cargar, para que el freno de teclas del aviso quede antes que el reproductor.
+  runAt: 'document_start',
   main() {
+    installKeyGuard();
     const cache = new Map<string, NetflixInfo>();
     const currentId = () => WATCH_RE.exec(location.pathname)?.[1] ?? null;
 

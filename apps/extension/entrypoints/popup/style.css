@@ -39,3 +39,6 @@ h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: v
 .dot.needs-review { background: #f59e0b; }
 .dot.error { background: #f87171; }
 a { color: var(--accent); }
+.grow { flex: 1; min-width: 0; }
+.unmatched .btn { margin-top: 8px; padding: 6px 8px; }
+.notice { margin: 12px 0 0; padding: 8px 10px; border-radius: 10px; background: rgba(52, 211, 153, .1); color: #a7f3d0; }

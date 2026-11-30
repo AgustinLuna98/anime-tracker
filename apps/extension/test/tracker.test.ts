@@ -19,8 +19,8 @@ vi.mock('@anime-tracker/core', async (importOriginal) => ({
 }));
 vi.mock('../lib/crunchyroll-api.ts', () => ({ fetchCrunchyrollEpisode: api.fetchCrunchyrollEpisode }));
 
-const { handleWatched } = await import('../lib/tracker.ts');
-const { getEvents, setAuth } = await import('../lib/storage.ts');
+const { handleWatched, pickAnime, dismissUnmatched, searchChoices } = await import('../lib/tracker.ts');
+const { getEvents, getMapping, getUnmatched, setAuth, setMapping } = await import('../lib/storage.ts');
 
 function media(id: number, romaji: string, episodes: number | null): Media {
   return {
@@ -107,5 +107,99 @@ describe('handleWatched', () => {
     const r = await handleWatched({ source: 'crunchyroll', episodeId: 'G1', fallback: null });
     expect(r.ok).toBe(false);
     expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('elegir a mano un anime no encontrado', () => {
+  const key = 'netflix:rompiendo el hielo|1';
+  const ramparts = {
+    id: 7,
+    title: 'The Ramparts of Ice',
+    subtitle: 'Kōri no Jōheki',
+    format: 'TV',
+    year: 2025,
+    episodes: 12,
+    cover: 'ice.jpg',
+    siteUrl: 'https://anilist.co/anime/7',
+  };
+
+  beforeEach(() => {
+    api.searchAnime.mockResolvedValue([]);
+  });
+
+  it('si no lo encuentra, ofrece buscarlo y guarda lo que viste mientras tanto', async () => {
+    const first = await handleWatched(netflix('Rompiendo el hielo', 1));
+    expect(first).toMatchObject({ ok: false, unmatched: { key, show: 'Rompiendo el hielo' } });
+    expect(first.silent).toBeFalsy();
+
+    const second = await handleWatched(netflix('Rompiendo el hielo', 2));
+    expect(second.silent).toBe(true);
+    expect(api.searchAnime).toHaveBeenCalledTimes(1);
+    expect(await getUnmatched()).toMatchObject([
+      { key, source: 'netflix', show: 'Rompiendo el hielo', season: 1, maxEpisode: 2, doneKeys: ['netflix:v2', 'netflix:v1'] },
+    ]);
+  });
+
+  it('al elegirlo marca hasta el último ep visto y se acuerda para los próximos', async () => {
+    await handleWatched(netflix('Rompiendo el hielo', 1));
+    await handleWatched(netflix('Rompiendo el hielo', 2));
+
+    const r = await pickAnime(key, ramparts);
+    expect(r).toMatchObject({ ok: true, message: 'The Ramparts of Ice: ep 2 marcado como visto.' });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 7, progress: 2, status: 'CURRENT' });
+    expect(await getUnmatched()).toEqual([]);
+    expect(await getMapping(key)).toMatchObject({ mediaId: 7, title: 'The Ramparts of Ice', episodes: 12 });
+    expect((await getEvents())[0]).toMatchObject({ result: 'saved', episode: 2, mediaTitle: 'The Ramparts of Ice', show: 'Rompiendo el hielo' });
+
+    expect(await handleWatched(netflix('Rompiendo el hielo', 1))).toMatchObject({ message: 'Este episodio ya estaba registrado.' });
+    await handleWatched(netflix('Rompiendo el hielo', 3));
+    expect(api.saveEntry).toHaveBeenLastCalledWith('t', { mediaId: 7, progress: 3, status: 'CURRENT' });
+    expect(api.searchAnime).toHaveBeenCalledTimes(1);
+  });
+
+  it('no baja el progreso si ya ibas más adelante', async () => {
+    await handleWatched(netflix('Rompiendo el hielo', 2));
+    api.fetchListEntry.mockResolvedValue({ mediaId: 7, status: 'CURRENT', progress: 5 });
+    expect(await pickAnime(key, ramparts)).toMatchObject({ ok: true, message: 'The Ramparts of Ice: ya tenías el ep 2 marcado.' });
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getUnmatched()).toEqual([]);
+  });
+
+  it('si el elegido tiene menos episodios de los que viste, no lo asocia', async () => {
+    await handleWatched(netflix('Rompiendo el hielo', 2));
+    const r = await pickAnime(key, { ...ramparts, episodes: 1 });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('tiene 1 episodio');
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getMapping(key)).toMatchObject({ mediaId: -1 });
+    expect(await getUnmatched()).toHaveLength(1);
+  });
+
+  it('"No es anime" la ignora para siempre y la saca de la lista', async () => {
+    await handleWatched(netflix('Breaking Bad', 1));
+    await dismissUnmatched('netflix:breaking bad|1');
+    expect(await getUnmatched()).toEqual([]);
+    expect((await handleWatched(netflix('Breaking Bad', 2))).silent).toBe(true);
+    expect(await getUnmatched()).toEqual([]);
+  });
+
+  it('una serie que una versión anterior dio por "no es anime" se puede elegir una vez más', async () => {
+    await setMapping(key, { mediaId: -1, title: 'Rompiendo el hielo', episodes: null, siteUrl: null, cover: null });
+    const r = await handleWatched(netflix('Rompiendo el hielo', 4));
+    expect(r).toMatchObject({ ok: false, unmatched: { key } });
+    expect(r.silent).toBeFalsy();
+    expect(api.searchAnime).not.toHaveBeenCalled();
+    expect((await handleWatched(netflix('Rompiendo el hielo', 5))).silent).toBe(true);
+    expect(await getUnmatched()).toMatchObject([{ key, maxEpisode: 5 }]);
+  });
+
+  it('busca en AniList y arma las opciones', async () => {
+    api.searchAnime.mockResolvedValue([
+      { ...media(7, 'Kōri no Jōheki', 12), title: { romaji: 'Kōri no Jōheki', english: 'The Ramparts of Ice', native: null, userPreferred: 'Kōri no Jōheki' } },
+    ]);
+    expect(await searchChoices('ramparts of ice')).toEqual([
+      { id: 7, title: 'Kōri no Jōheki', subtitle: 'The Ramparts of Ice', format: 'TV', year: 2023, episodes: 12, cover: 'cover.jpg', siteUrl: 'https://anilist.co/anime/7' },
+    ]);
+    expect(api.searchAnime).toHaveBeenCalledWith('ramparts of ice', 't', 8);
   });
 });

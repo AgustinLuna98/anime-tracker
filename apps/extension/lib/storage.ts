@@ -12,12 +12,28 @@ export interface Mapping {
   episodes: number | null;
   siteUrl: string | null;
   cover: string | null;
+  /** Solo en "no es anime": lo dijiste vos (si no, es que no lo encontramos y se puede elegir a mano). */
+  dismissed?: boolean;
+}
+
+/** Una serie que no encontramos en AniList y todavía podés elegir a mano. */
+export interface Unmatched {
+  key: string;
+  source: 'crunchyroll' | 'netflix';
+  show: string;
+  season: number | null;
+  /** El último episodio que viste mientras tanto (para marcarlo al elegir). */
+  maxEpisode: number | null;
+  /** Los episodios que quedan registrados al elegir (fuente:id). */
+  doneKeys: string[];
+  at: number;
 }
 
 interface LocalShape {
   auth?: StoredAuth;
   mappings?: Record<string, Mapping>;
   events?: TrackEvent[];
+  unmatched?: Record<string, Unmatched>;
   /** Episodios ya registrados (fuente:id), para no guardar dos veces. */
   done?: string[];
 }
@@ -68,4 +84,26 @@ export async function markDone(id: string): Promise<void> {
   await set('done', done);
 }
 
-export const clearMappings = () => browser.storage.local.remove('mappings');
+export async function getUnmatched(): Promise<Unmatched[]> {
+  return Object.values((await get('unmatched')) ?? {}).sort((a, b) => b.at - a.at);
+}
+
+export async function getUnmatchedByKey(key: string): Promise<Unmatched | null> {
+  return (await get('unmatched'))?.[key] ?? null;
+}
+
+export async function putUnmatched(item: Unmatched): Promise<void> {
+  const all = (await get('unmatched')) ?? {};
+  all[item.key] = item;
+  // Las 20 más recientes alcanzan.
+  const kept = Object.values(all).sort((a, b) => b.at - a.at).slice(0, 20);
+  await set('unmatched', Object.fromEntries(kept.map((u) => [u.key, u])));
+}
+
+export async function removeUnmatched(key: string): Promise<void> {
+  const all = (await get('unmatched')) ?? {};
+  delete all[key];
+  await set('unmatched', all);
+}
+
+export const clearMappings = () => browser.storage.local.remove(['mappings', 'unmatched']);

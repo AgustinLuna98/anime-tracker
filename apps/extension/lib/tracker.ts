@@ -7,9 +7,21 @@ import {
   saveEntry,
   searchAnime,
 } from '@anime-tracker/core';
-import type { TrackEvent, TrackResult, WatchedPayload } from './messages.ts';
+import type { AnimeChoice, TrackEvent, TrackResult, WatchedPayload } from './messages.ts';
 import { fetchCrunchyrollEpisode } from './crunchyroll-api.ts';
-import { addEvent, getAuth, getMapping, isDone, markDone, setMapping, type Mapping } from './storage.ts';
+import {
+  addEvent,
+  getAuth,
+  getMapping,
+  getUnmatchedByKey,
+  isDone,
+  markDone,
+  putUnmatched,
+  removeUnmatched,
+  setMapping,
+  type Mapping,
+  type StoredAuth,
+} from './storage.ts';
 
 const NOT_ANIME = -1;
 
@@ -60,7 +72,7 @@ async function findMapping(r: Resolved, token: string): Promise<Mapping | null> 
     { search: (q) => searchAnime(q, token), fetchById: (id) => fetchMedia(id, token) },
   );
   if (!candidate?.media || !candidate.selected) {
-    // Recordamos que no es anime (o no lo encontramos) para no buscarlo en cada episodio.
+    // No lo encontramos: no lo buscamos en cada episodio, pero queda para elegirlo a mano.
     await setMapping(r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
     return null;
   }
@@ -75,54 +87,162 @@ async function findMapping(r: Resolved, token: string): Promise<Mapping | null> 
   return mapping;
 }
 
+const CONNECT = 'Abrí tu app de Anime Tracker una vez para conectar la extensión con AniList.';
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Anota la serie como pendiente de elegir, con el último episodio que viste. */
+async function trackUnmatched(r: Resolved, source: TrackEvent['source']): Promise<boolean> {
+  const prev = await getUnmatchedByKey(r.mappingKey);
+  const episodes = [prev?.maxEpisode, r.episode].filter((n): n is number => typeof n === 'number');
+  await putUnmatched({
+    key: r.mappingKey,
+    source,
+    show: r.show,
+    season: r.season,
+    maxEpisode: episodes.length ? Math.max(...episodes) : null,
+    doneKeys: [r.doneKey, ...(prev?.doneKeys ?? []).filter((k) => k !== r.doneKey)].slice(0, 50),
+    at: Date.now(),
+  });
+  return prev !== null;
+}
+
+type Finish = (result: TrackEvent['result'], message: string, ok: boolean) => Promise<TrackResult>;
+
+/** Marca el episodio en AniList sin bajar el progreso. */
+async function registerEpisode(auth: StoredAuth, mapping: Mapping, episode: number | null, finish: Finish): Promise<TrackResult> {
+  if (episode === null) return finish('needs-review', 'No pude leer el número de episodio.', false);
+  if (mapping.episodes !== null && episode > mapping.episodes) {
+    return finish(
+      'needs-review',
+      `${mapping.title} tiene ${plural(mapping.episodes, 'episodio')} y este figura como el ${episode}. Revisalo en la app.`,
+      false,
+    );
+  }
+  const entry = await fetchListEntry(auth.token, auth.viewer.id, mapping.mediaId);
+  if (entry && (entry.status === 'COMPLETED' || entry.progress >= episode)) {
+    return finish('already', `${mapping.title}: ya tenías el ep ${episode} marcado.`, true);
+  }
+  const complete = mapping.episodes !== null && episode >= mapping.episodes;
+  await saveEntry(auth.token, { mediaId: mapping.mediaId, progress: episode, status: complete ? 'COMPLETED' : 'CURRENT' });
+  return finish('saved', complete ? `¡Terminaste ${mapping.title}!` : `${mapping.title}: ep ${episode} marcado como visto.`, true);
+}
+
 export async function handleWatched(payload: WatchedPayload): Promise<TrackResult> {
   const auth = await getAuth();
-  if (!auth) {
-    return { ok: false, message: 'Abrí tu app de Anime Tracker una vez para conectar la extensión con AniList.' };
-  }
+  if (!auth) return { ok: false, message: CONNECT };
 
   const r = await resolve(payload);
   if (!r) return { ok: false, message: 'No pude leer qué episodio estás viendo.' };
   if (await isDone(r.doneKey)) return { ok: true, message: 'Este episodio ya estaba registrado.' };
 
   const event: TrackEvent = { at: Date.now(), source: payload.source, show: r.show, episode: r.episode, result: 'error', message: '' };
-  const finish = async (result: TrackEvent['result'], message: string, ok: boolean): Promise<TrackResult> => {
+  const finish: Finish = async (result, message, ok) => {
     await addEvent({ ...event, result, message });
     if (ok) await markDone(r.doneKey);
     return { ok, message };
   };
+  const notFound = async (): Promise<TrackResult> => ({
+    ...(await finish('needs-review', `No encontré "${r.show}" en AniList. Buscalo y elegí cuál es.`, false)),
+    unmatched: { key: r.mappingKey, show: r.show },
+  });
 
   try {
     const known = await getMapping(r.mappingKey);
-    if (known?.mediaId === NOT_ANIME) return { ok: false, message: '', silent: true };
+    if (known?.mediaId === NOT_ANIME) {
+      if (known.dismissed) return { ok: false, message: '', silent: true };
+      // Ya te avisamos: solo anotamos hasta dónde viste. Si lo marcó una versión anterior sin preguntarte, te avisamos una vez.
+      return (await trackUnmatched(r, payload.source)) ? { ok: false, message: '', silent: true } : notFound();
+    }
     const mapping = await findMapping(r, auth.token);
     if (!mapping) {
-      return finish('needs-review', `No encontré "${r.show}" en AniList con seguridad. Agregalo a mano desde la app.`, false);
+      await trackUnmatched(r, payload.source);
+      return notFound();
     }
     Object.assign(event, { mediaTitle: mapping.title, mediaUrl: mapping.siteUrl, cover: mapping.cover });
-
-    if (r.episode === null) return finish('needs-review', 'No pude leer el número de episodio.', false);
-    if (mapping.episodes !== null && r.episode > mapping.episodes) {
-      return finish(
-        'needs-review',
-        `${mapping.title} tiene ${mapping.episodes} episodios y este figura como el ${r.episode}. Revisalo en la app.`,
-        false,
-      );
-    }
-
-    const entry = await fetchListEntry(auth.token, auth.viewer.id, mapping.mediaId);
-    if (entry && (entry.status === 'COMPLETED' || entry.progress >= r.episode)) {
-      return finish('already', `${mapping.title}: ya tenías el ep ${r.episode} marcado.`, true);
-    }
-
-    const complete = mapping.episodes !== null && r.episode >= mapping.episodes;
-    await saveEntry(auth.token, { mediaId: mapping.mediaId, progress: r.episode, status: complete ? 'COMPLETED' : 'CURRENT' });
-    return finish(
-      'saved',
-      complete ? `¡Terminaste ${mapping.title}!` : `${mapping.title}: ep ${r.episode} marcado como visto.`,
-      true,
-    );
+    return await registerEpisode(auth, mapping, r.episode, finish);
   } catch (err) {
     return finish('error', `Error al guardar: ${(err as Error).message}`, false);
   }
+}
+
+/** Elegiste a mano a qué anime corresponde: se marca lo que viste y queda asociado para los próximos episodios. */
+export async function pickAnime(key: string, choice: AnimeChoice): Promise<TrackResult> {
+  const auth = await getAuth();
+  if (!auth) return { ok: false, message: CONNECT };
+  const pending = await getUnmatchedByKey(key);
+  if (!pending) return { ok: false, message: 'Esta serie ya no está pendiente.' };
+
+  const mapping: Mapping = {
+    mediaId: choice.id,
+    title: choice.title,
+    episodes: choice.episodes,
+    siteUrl: choice.siteUrl,
+    cover: choice.cover,
+  };
+  const associate = async () => {
+    await setMapping(key, mapping);
+    await removeUnmatched(key);
+  };
+  if (pending.maxEpisode === null) {
+    await associate();
+    return { ok: true, message: `Listo: los próximos episodios de "${pending.show}" se marcan en ${mapping.title}.` };
+  }
+  if (mapping.episodes !== null && pending.maxEpisode > mapping.episodes) {
+    return {
+      ok: false,
+      message: `${mapping.title} tiene ${plural(mapping.episodes, 'episodio')} y viste hasta el ${pending.maxEpisode}. ¿Es otra temporada?`,
+    };
+  }
+
+  const event: TrackEvent = {
+    at: Date.now(),
+    source: pending.source,
+    show: pending.show,
+    episode: pending.maxEpisode,
+    result: 'error',
+    message: '',
+    mediaTitle: mapping.title,
+    mediaUrl: mapping.siteUrl,
+    cover: mapping.cover,
+  };
+  const finish: Finish = async (result, message, ok) => {
+    await addEvent({ ...event, result, message });
+    if (ok) {
+      await associate();
+      for (const doneKey of [...pending.doneKeys].reverse()) await markDone(doneKey);
+    }
+    return { ok, message };
+  };
+  try {
+    return await registerEpisode(auth, mapping, pending.maxEpisode, finish);
+  } catch (err) {
+    return finish('error', `Error al guardar: ${(err as Error).message}`, false);
+  }
+}
+
+/** "No es anime": no se vuelve a preguntar por esta serie. */
+export async function dismissUnmatched(key: string): Promise<void> {
+  const pending = await getUnmatchedByKey(key);
+  await setMapping(key, { mediaId: NOT_ANIME, title: pending?.show ?? '', episodes: null, siteUrl: null, cover: null, dismissed: true });
+  await removeUnmatched(key);
+}
+
+/** Busca en AniList para elegir a mano. */
+export async function searchChoices(query: string): Promise<AnimeChoice[]> {
+  const auth = await getAuth();
+  if (!auth) throw new Error(CONNECT);
+  const found = await searchAnime(query, auth.token, 8);
+  return found.map((m) => {
+    const title = displayTitle(m);
+    return {
+      id: m.id,
+      title,
+      subtitle: [m.title.english, m.title.romaji].find((t) => t && t !== title) ?? null,
+      format: m.format,
+      year: m.seasonYear,
+      episodes: m.episodes,
+      cover: m.coverImage.large,
+      siteUrl: m.siteUrl,
+    };
+  });
 }
