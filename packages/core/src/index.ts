@@ -12,3 +12,4 @@ export * from './anilist/recommend-api.ts';
 export * from './recommend/profile.ts';
 export * from './recommend/rows.ts';
 export * from './recommend/dub.ts';
+export * from './marking.ts';
