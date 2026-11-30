@@ -87,23 +87,37 @@ export function parseCrAudioLocales(body: unknown): string[] | null {
   return first ? localesOf(first) : null;
 }
 
-/** Temporadas con sus idiomas; junta las variantes de doblaje con el mismo número. */
-export function parseCrSeasons(body: unknown): { seasonNumber: number; audioLocales: string[] }[] {
-  const bySeason = new Map<number, Set<string>>();
+export interface CrSeason {
+  seasonNumber: number;
+  audioLocales: string[];
+  /** Episodios de la temporada según Crunchyroll (la mayor entre sus variantes), si lo dice. */
+  episodes: number | null;
+}
+
+/**
+ * Temporadas con sus idiomas; junta las variantes de doblaje con el mismo número.
+ * Las temporadas sin ningún dato de idioma se saltean (no sabemos, no es "sin doblaje").
+ */
+export function parseCrSeasons(body: unknown): CrSeason[] {
+  const bySeason = new Map<number, { locales: Set<string>; episodes: number | null }>();
   for (const season of rows(body)) {
     const n = typeof season.season_number === 'number' ? season.season_number : null;
     if (n === null) continue;
-    const locales = bySeason.get(n) ?? new Set<string>();
-    for (const l of stringList(season.audio_locales) ?? []) locales.add(l);
-    if (typeof season.audio_locale === 'string') locales.add(season.audio_locale);
+    const entry = bySeason.get(n) ?? { locales: new Set<string>(), episodes: null };
+    for (const l of stringList(season.audio_locales) ?? []) entry.locales.add(l);
+    if (typeof season.audio_locale === 'string') entry.locales.add(season.audio_locale);
     if (Array.isArray(season.versions)) {
-      for (const v of season.versions) if (isObj(v) && typeof v.audio_locale === 'string') locales.add(v.audio_locale);
+      for (const v of season.versions) if (isObj(v) && typeof v.audio_locale === 'string') entry.locales.add(v.audio_locale);
     }
-    bySeason.set(n, locales);
+    if (typeof season.number_of_episodes === 'number' && season.number_of_episodes > 0) {
+      entry.episodes = Math.max(entry.episodes ?? 0, season.number_of_episodes);
+    }
+    bySeason.set(n, entry);
   }
   return [...bySeason.entries()]
+    .filter(([, e]) => e.locales.size > 0)
     .sort((a, b) => a[0] - b[0])
-    .map(([seasonNumber, locales]) => ({ seasonNumber, audioLocales: [...locales] }));
+    .map(([seasonNumber, e]) => ({ seasonNumber, audioLocales: [...e.locales], episodes: e.episodes }));
 }
 
 /** Series de una búsqueda: `{ data: [{ items }] }` o `{ items }`. */
@@ -124,6 +138,8 @@ export interface DubRequestItem {
   titles: string[];
   crunchyrollUrl: string | null;
   seasonIndex: number | null;
+  /** Episodios según AniList, para confirmar que la temporada de Crunchyroll es la misma. */
+  episodes: number | null;
 }
 
 export type DubInfoResponse = { ok: true; results: Record<number, CrDubResult> } | { ok: false; error: string };

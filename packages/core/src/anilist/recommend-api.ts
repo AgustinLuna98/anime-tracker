@@ -25,7 +25,10 @@ export function isComplexityError(err: unknown): boolean {
   return err instanceof AniListError && /complexity/i.test(err.message);
 }
 
-/** Corre `fn` con todos los ids; si AniList dice que es muy complejo, parte la lista en dos. */
+/**
+ * Corre `fn` con todos los ids; si AniList dice que es muy complejo, parte la lista en dos.
+ * (La complejidad depende de `perPage`, así que `fn` tiene que pedir `perPage = ids.length`.)
+ */
 async function splitOnComplexity<T>(ids: number[], fn: (ids: number[]) => Promise<T[]>): Promise<T[]> {
   try {
     return await fn(ids);
@@ -70,24 +73,45 @@ export interface SourcedRecommendation {
   media: RecMedia;
 }
 
+const RECS_PER_FAVORITE = 10;
+
+async function requestRecommendations(token: string, ids: number[], recPerPage: number): Promise<SourcedRecommendation[]> {
+  const data = await anilistRequest<{
+    Page: {
+      media: {
+        id: number;
+        recommendations: { nodes: { rating: number | null; mediaRecommendation: RawRecMedia | null }[] } | null;
+      }[];
+    };
+  }>(RECOMMENDATIONS_QUERY, { ids, perPage: ids.length, recPerPage }, token);
+  return data.Page.media.flatMap((m) =>
+    (m.recommendations?.nodes ?? []).flatMap((n) =>
+      n.mediaRecommendation ? [{ sourceId: m.id, rating: n.rating ?? 0, media: toRecMedia(n.mediaRecommendation) }] : [],
+    ),
+  );
+}
+
+async function recommendationsFor(token: string, ids: number[], recPerPage: number): Promise<SourcedRecommendation[]> {
+  try {
+    return await requestRecommendations(token, ids, recPerPage);
+  } catch (err) {
+    if (!isComplexityError(err)) throw err;
+    if (ids.length > 1) {
+      const half = Math.ceil(ids.length / 2);
+      return [
+        ...(await recommendationsFor(token, ids.slice(0, half), recPerPage)),
+        ...(await recommendationsFor(token, ids.slice(half), recPerPage)),
+      ];
+    }
+    if (recPerPage > 2) return recommendationsFor(token, ids, Math.floor(recPerPage / 2));
+    throw err;
+  }
+}
+
 /** Las recomendaciones "si te gustó X" de AniList para varios animes, en un pedido. */
 export async function fetchRecommendationsFor(token: string, ids: number[]): Promise<SourcedRecommendation[]> {
   if (ids.length === 0) return [];
-  return splitOnComplexity(ids, async (chunk) => {
-    const data = await anilistRequest<{
-      Page: {
-        media: {
-          id: number;
-          recommendations: { nodes: { rating: number | null; mediaRecommendation: RawRecMedia | null }[] } | null;
-        }[];
-      };
-    }>(RECOMMENDATIONS_QUERY, { ids: chunk }, token);
-    return data.Page.media.flatMap((m) =>
-      (m.recommendations?.nodes ?? []).flatMap((n) =>
-        n.mediaRecommendation ? [{ sourceId: m.id, rating: n.rating ?? 0, media: toRecMedia(n.mediaRecommendation) }] : [],
-      ),
-    );
-  });
+  return recommendationsFor(token, ids, RECS_PER_FAVORITE);
 }
 
 /** Los mejor puntuados de cada género, en un pedido con alias (o de a uno si es muy complejo). */
@@ -122,7 +146,7 @@ export async function fetchSpanishVoices(token: string, ids: number[]): Promise<
     const withVoices = await splitOnComplexity(ids.slice(i, i + VOICES_CHUNK), async (chunk) => {
       const data = await anilistRequest<{
         Page: { media: { id: number; characters: { edges: { voiceActors: { id: number }[] | null }[] } | null }[] };
-      }>(SPANISH_VOICES_QUERY, { ids: chunk }, token);
+      }>(SPANISH_VOICES_QUERY, { ids: chunk, perPage: chunk.length }, token);
       return data.Page.media
         .filter((m) => (m.characters?.edges ?? []).some((e) => (e.voiceActors ?? []).length > 0))
         .map((m) => m.id);

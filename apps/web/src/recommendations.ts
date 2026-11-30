@@ -26,6 +26,8 @@ interface CachedRecs {
   listUpdatedAt: number;
   topGenres: string[];
   rows: RecRows;
+  /** Si AniList tiene actores de voz en español, por anime (se reusa entre cálculos). */
+  voices?: Record<number, boolean>;
 }
 
 export type MinScore = 0 | 60 | 70 | 80;
@@ -106,13 +108,15 @@ export interface RecommendationsState {
 }
 
 export function useRecommendations(token: string, userId: number): RecommendationsState {
-  const cached = useRef(readCache(userId));
-  const [rows, setRows] = useState<RecRows | null>(cached.current?.rows ?? null);
-  const [topGenres, setTopGenres] = useState<string[]>(cached.current?.topGenres ?? []);
+  const [initial] = useState(() => readCache(userId));
+  const [rows, setRows] = useState<RecRows | null>(initial?.rows ?? null);
+  const [topGenres, setTopGenres] = useState<string[]>(initial?.topGenres ?? []);
   const [stage, setStage] = useState<RecStage>('profile');
   const [error, setError] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<number | null>(cached.current?.at ?? null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(initial?.at ?? null);
   const run = useRef(0);
+  const shown = useRef(rows);
+  shown.current = rows;
 
   const load = useCallback(
     async (force: boolean) => {
@@ -134,33 +138,55 @@ export function useRecommendations(token: string, userId: number): Recommendatio
           return;
         }
 
+        // Lo que ya sabemos de voces en español se reusa: así las marcas no desaparecen y se piden solo las nuevas.
+        const voices: Record<number, boolean> = { ...cache?.voices };
+        const withVoices = (r: RecRows) =>
+          mapItems(r, (item) => ({ ...item, media: { ...item.media, hasSpanishVoices: voices[item.media.id] === true } }));
+        // Si ya hay filas en pantalla (de la caché), se quedan hasta que el cálculo nuevo termine.
+        const progressive = shown.current === null;
+        const problems: string[] = [];
+
         const profile: TasteProfile = buildTasteProfile(list);
         const empty = { profile, list, recommendations: [], genreRows: {} };
         setTopGenres(profile.topGenres);
-        // "Para retomar" ya está; el resto sigue mostrando la caché (o esqueletos) hasta que llegue.
-        const first = buildRows(empty);
+        const first = withVoices(buildRows(empty));
         setRows((prev) => (prev ? { ...prev, resume: first.resume } : first));
 
         setStage('genres');
         const genreRows = await fetchGenreRows(token, genresToFetch(profile));
         if (!alive()) return;
-        setRows(buildRows({ ...empty, genreRows }));
+        if (progressive) setRows(withVoices(buildRows({ ...empty, genreRows })));
 
+        // Las recomendaciones de tus favoritos y las voces suman, pero si fallan las filas igual se arman.
         setStage('favorites');
-        const recommendations = await fetchRecommendationsFor(token, profile.favorites);
+        let recommendations: Awaited<ReturnType<typeof fetchRecommendationsFor>> = [];
+        try {
+          recommendations = await fetchRecommendationsFor(token, profile.favorites);
+        } catch (err) {
+          problems.push((err as Error).message);
+        }
         if (!alive()) return;
         let built = buildRows({ ...empty, genreRows, recommendations });
-        setRows(built);
+        if (progressive) setRows(withVoices(built));
 
         setStage('dub');
-        const voices = await fetchSpanishVoices(token, allItems(built).map((i) => i.media.id));
+        const unknownIds = allItems(built)
+          .map((i) => i.media.id)
+          .filter((mediaId) => voices[mediaId] === undefined);
+        try {
+          const found = await fetchSpanishVoices(token, unknownIds);
+          for (const mediaId of unknownIds) voices[mediaId] = found.has(mediaId);
+        } catch (err) {
+          problems.push((err as Error).message);
+        }
         if (!alive()) return;
-        built = mapItems(built, (item) => ({ ...item, media: { ...item.media, hasSpanishVoices: voices.has(item.media.id) } }));
+        built = withVoices(built);
         setRows(built);
 
         const at = Date.now();
-        writeCache(userId, { at, listUpdatedAt: signature, topGenres: profile.topGenres, rows: built });
+        writeCache(userId, { at, listUpdatedAt: signature, topGenres: profile.topGenres, rows: built, voices });
         setUpdatedAt(at);
+        if (problems.length > 0) setError(problems[0]!);
         setStage(null);
       } catch (err) {
         if (!alive()) return;
@@ -203,6 +229,7 @@ export function toDubRequest(item: RecItem): DubRequestItem {
     titles,
     crunchyrollUrl: crunchyrollLink(item) ?? null,
     seasonIndex: item.seasonIndex,
+    episodes: item.media.episodes,
   };
 }
 

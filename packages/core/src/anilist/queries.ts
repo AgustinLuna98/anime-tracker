@@ -129,11 +129,11 @@ export const PROFILE_QUERY = /* GraphQL */ `
 `;
 
 export const RECOMMENDATIONS_QUERY = /* GraphQL */ `
-  query Recommendations($ids: [Int]) {
-    Page(perPage: 50) {
+  query Recommendations($ids: [Int], $perPage: Int, $recPerPage: Int) {
+    Page(perPage: $perPage) {
       media(id_in: $ids, type: ANIME) {
         id
-        recommendations(perPage: 10, sort: RATING_DESC) {
+        recommendations(perPage: $recPerPage, sort: RATING_DESC) {
           nodes { rating mediaRecommendation { ...RecFields } }
         }
       }
@@ -143,8 +143,8 @@ export const RECOMMENDATIONS_QUERY = /* GraphQL */ `
 `;
 
 export const SPANISH_VOICES_QUERY = /* GraphQL */ `
-  query SpanishVoices($ids: [Int]) {
-    Page(perPage: 50) {
+  query SpanishVoices($ids: [Int], $perPage: Int) {
+    Page(perPage: $perPage) {
       media(id_in: $ids, type: ANIME) {
         id
         characters(perPage: 4, sort: [ROLE]) { edges { voiceActors(language: SPANISH) { id } } }

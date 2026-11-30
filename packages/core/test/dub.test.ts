@@ -104,14 +104,29 @@ describe('parseCrSeasons', () => {
       ],
     };
     expect(parseCrSeasons(body)).toEqual([
-      { seasonNumber: 1, audioLocales: ['ja-JP', 'es-419'] },
-      { seasonNumber: 2, audioLocales: ['ja-JP', 'es-419'] },
+      { seasonNumber: 1, audioLocales: ['ja-JP', 'es-419'], episodes: null },
+      { seasonNumber: 2, audioLocales: ['ja-JP', 'es-419'], episodes: null },
     ]);
   });
 
   it('lee también las versiones de cada temporada', () => {
     const body = { items: [{ season_number: 1, audio_locale: 'ja-JP', versions: [{ audio_locale: 'es-ES' }] }] };
-    expect(parseCrSeasons(body)).toEqual([{ seasonNumber: 1, audioLocales: ['ja-JP', 'es-ES'] }]);
+    expect(parseCrSeasons(body)).toEqual([{ seasonNumber: 1, audioLocales: ['ja-JP', 'es-ES'], episodes: null }]);
+  });
+
+  it('guarda la cantidad de episodios de la temporada (la mayor entre variantes)', () => {
+    const body = {
+      data: [
+        { season_number: 1, audio_locales: ['ja-JP'], number_of_episodes: 12 },
+        { season_number: 1, audio_locale: 'es-419', number_of_episodes: 10 },
+      ],
+    };
+    expect(parseCrSeasons(body)).toEqual([{ seasonNumber: 1, audioLocales: ['ja-JP', 'es-419'], episodes: 12 }]);
+  });
+
+  it('saltea temporadas sin ningún dato de idioma (no las toma como "sin doblaje")', () => {
+    expect(parseCrSeasons({ data: [{ season_number: 1, title: 'Temporada 1' }] })).toEqual([]);
+    expect(parseCrSeasons({ data: [{ season_number: 1, audio_locales: [] }] })).toEqual([]);
   });
 
   it('con una forma desconocida devuelve una lista vacía', () => {

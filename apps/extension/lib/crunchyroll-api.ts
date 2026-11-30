@@ -201,12 +201,17 @@ export function fetchCrunchyrollEpisode(episodeId: string): Promise<CrunchyrollE
  */
 export async function crGet(url: string, opts: { allowOpenTab: boolean }): Promise<{ status: number; body: unknown } | null> {
   await restore();
-  if (!opts.allowOpenTab && !isFresh(auth)) return null;
   try {
+    if (!opts.allowOpenTab) {
+      // Sin permiso: solo el token que ya hay. No pasa por ensureAuth, que es la que abre pestañas.
+      const current = auth;
+      if (!isFresh(current)) return null;
+      return await getJson(url, current);
+    }
     try {
       return await getJson(url, await ensureAuth());
     } catch (err) {
-      if (!(err instanceof UnauthorizedError) || !opts.allowOpenTab) throw err;
+      if (!(err instanceof UnauthorizedError)) throw err;
       return await getJson(url, await ensureAuth(true));
     }
   } catch (err) {

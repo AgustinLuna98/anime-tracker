@@ -86,10 +86,11 @@ y la pantalla Importar tiene el link y los pasos para instalarla.
   géneros, ordenados primero por cuánto se parecen a lo que mirás. Nunca
   recomienda algo que terminaste, que estás viendo, ni una secuela de algo que
   no terminaste.
-- **Consultas:** son unas 5 a AniList por cálculo (perfil, géneros,
-  recomendaciones y actores de voz), respetando el límite de 30 por minuto. El
+- **Consultas:** entre 4 y 8 a AniList la primera vez (perfil, géneros,
+  recomendaciones y actores de voz) y menos después, porque las voces en
+  español quedan guardadas; todo respeta el límite de 30 por minuto. El
   resultado se guarda 12 horas en el navegador o hasta que cambie tu lista;
-  "Actualizar" lo recalcula.
+  mientras se recalcula seguís viendo lo anterior. "Actualizar" lo recalcula.
 - **Doblaje:** sin extensión (por ejemplo en el celu) se usa AniList: si el
   anime tiene actores de voz en español sale "Doblaje en español" (no distingue
   latino de España). Con la extensión 0.2.0 o más nueva se consulta Crunchyroll

@@ -79,6 +79,8 @@ describe('fetchSpanishVoices', () => {
     const result = await settle(fetchSpanishVoices('t', [1, 2]));
     expect([...result].sort()).toEqual([1, 2]);
     expect(bodies().map((b) => b.variables.ids)).toEqual([[1, 2], [1], [2]]);
+    // La complejidad de AniList depende de perPage, no de cuántos ids van: tiene que achicarse.
+    expect(bodies().map((b) => b.variables.perPage)).toEqual([2, 1, 1]);
   });
 
   it('sin ids no hace pedidos', async () => {
@@ -156,6 +158,15 @@ describe('fetchRecommendationsFor', () => {
     expect(bodies()[0].variables.ids).toEqual([10, 11]);
   });
 
+  it('con un solo favorito y todavía muy complejo, pide menos recomendaciones', async () => {
+    fetchMock
+      .mockResolvedValueOnce(complexity())
+      .mockResolvedValueOnce(ok({ Page: { media: [{ id: 10, recommendations: { nodes: [{ rating: 3, mediaRecommendation: raw(1) }] } }] } }));
+    const recs = await settle(fetchRecommendationsFor('t', [10]));
+    expect(bodies().map((b) => b.variables.recPerPage)).toEqual([10, 5]);
+    expect(recs).toHaveLength(1);
+  });
+
   it('parte el pedido si AniList dice que es muy complejo', async () => {
     fetchMock
       .mockResolvedValueOnce(complexity())
@@ -163,6 +174,7 @@ describe('fetchRecommendationsFor', () => {
       .mockResolvedValueOnce(ok({ Page: { media: [{ id: 11, recommendations: { nodes: [] } }] } }));
     await settle(fetchRecommendationsFor('t', [10, 11]));
     expect(bodies().map((b) => b.variables.ids)).toEqual([[10, 11], [10], [11]]);
+    expect(bodies().map((b) => b.variables.perPage)).toEqual([2, 1, 1]);
   });
 });
 

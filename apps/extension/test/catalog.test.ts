@@ -12,6 +12,7 @@ const item = (overrides: Partial<DubRequestItem> = {}): DubRequestItem => ({
   titles: ['Frieren'],
   crunchyrollUrl: 'https://www.crunchyroll.com/series/GG5H5XQ7D/frieren',
   seasonIndex: 1,
+  episodes: null,
   ...overrides,
 });
 const ok = (body: unknown) => ({ status: 200, body });
@@ -110,6 +111,40 @@ describe('resolveDubInfo', () => {
     const result = await resolveDubInfo([item({ seasonIndex: null })], { allowOpenTab: false });
     expect(result[1]).toBe('unknown');
     expect(await fakeBrowser.storage.local.get('dub:1')).toEqual({});
+  });
+
+  it('si la temporada tiene otra cantidad de episodios, no es segura: usa la serie', async () => {
+    cr.crGet.mockImplementation(async (url: string) =>
+      url.includes('/seasons')
+        ? ok({ data: [{ season_number: 2, audio_locales: ['ja-JP', 'es-419'], number_of_episodes: 12 }] })
+        : ok({ data: [{ audio_locales: ['ja-JP'] }] }),
+    );
+    const mismatch = await resolveDubInfo([item({ seasonIndex: 2, episodes: 11 })], { allowOpenTab: false });
+    expect(mismatch[1]).toEqual({ onCrunchyroll: true, latam: false, spain: false, level: 'series' });
+    const match = await resolveDubInfo([item({ anilistId: 2, seasonIndex: 2, episodes: 12 })], { allowOpenTab: false });
+    expect(match[2]).toMatchObject({ latam: true, level: 'season' });
+  });
+
+  it('una serie sin idiomas de audio es "unknown", no "sin doblaje"', async () => {
+    cr.crGet.mockResolvedValue(ok({ data: [{ audio_locales: [] }] }));
+    const result = await resolveDubInfo([item({ seasonIndex: null })], { allowOpenTab: false });
+    expect(result[1]).toBe('unknown');
+  });
+
+  it('una búsqueda con resultados que no entendemos es "unknown", no "no está"', async () => {
+    cr.crGet.mockResolvedValue(ok({ data: [{ items: [{ slug: 'frieren', name: 'Frieren' }] }] }));
+    const result = await resolveDubInfo([item({ crunchyrollUrl: null, seasonIndex: null })], { allowOpenTab: false });
+    expect(result[1]).toBe('unknown');
+    expect(await fakeBrowser.storage.local.get('dub:1')).toEqual({});
+  });
+
+  it('si Crunchyroll pide una pausa (429), deja de consultar', async () => {
+    cr.crGet.mockResolvedValue({ status: 429, body: null });
+    const result = await resolveDubInfo([item(), item({ anilistId: 2 }), item({ anilistId: 3 }), item({ anilistId: 4 }), item({ anilistId: 5 }), item({ anilistId: 6 })], {
+      allowOpenTab: false,
+    });
+    expect(result).toEqual({});
+    expect(cr.crGet.mock.calls.length).toBeLessThanOrEqual(4);
   });
 
   it('guarda los resultados para la próxima', async () => {
