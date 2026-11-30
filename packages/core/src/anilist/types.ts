@@ -62,3 +62,24 @@ export interface Viewer {
   name: string;
   avatar: { medium: string | null } | null;
 }
+
+/** Un anime con lo que hace falta para recomendar. */
+export interface RecMedia extends Media {
+  genres: string[];
+  averageScore: number | null;
+  isAdult: boolean;
+  externalLinks: { site: string; url: string }[] | null;
+  /** AniList tiene actores de voz en español (se completa con fetchSpanishVoices). */
+  hasSpanishVoices: boolean;
+}
+
+/** Una entrada de la lista completa, para armar el perfil de gustos. */
+export interface ProfileEntry {
+  mediaId: number;
+  status: MediaListStatus;
+  progress: number;
+  /** Puntaje propio sobre 100; 0 = sin puntaje. */
+  score: number;
+  updatedAt: number;
+  media: RecMedia;
+}

@@ -8,3 +8,4 @@ export * from './watch.ts';
 export * from './netflix.ts';
 export * from './crunchyroll.ts';
 export * from './importer.ts';
+export * from './anilist/recommend-api.ts';
