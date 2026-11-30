@@ -97,9 +97,9 @@ describe('fetchGenreRows', () => {
     expect(query).toContain('g0:');
     expect(query).toContain('g1:');
     expect(variables).toMatchObject({ g0: 'Action', g1: 'Drama' });
-    expect(rows.Action.map((m) => m.id)).toEqual([1]);
-    expect(rows.Drama.map((m) => m.id)).toEqual([2, 3]);
-    expect(rows.Drama[0]).toMatchObject({ genres: ['Action'], averageScore: 80, isAdult: false, hasSpanishVoices: false });
+    expect(rows.Action!.map((m) => m.id)).toEqual([1]);
+    expect(rows.Drama!.map((m) => m.id)).toEqual([2, 3]);
+    expect(rows.Drama![0]).toMatchObject({ genres: ['Action'], averageScore: 80, isAdult: false, hasSpanishVoices: false });
   });
 
   it('si AniList dice que es muy complejo, pide de a un género', async () => {
@@ -187,7 +187,7 @@ describe('fetchProfile', () => {
       [1, 'COMPLETED', 85, 100],
       [2, 'PLANNING', 0, 200],
     ]);
-    expect(entries[0].media.genres).toEqual([]);
+    expect(entries[0]!.media.genres).toEqual([]);
   });
 });
 
