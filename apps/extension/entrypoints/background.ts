@@ -1,5 +1,6 @@
-import { fetchViewer, groupCrunchyrollHistory } from '@anime-tracker/core';
+import { fetchViewer, groupCrunchyrollHistory, type DubInfoResponse } from '@anime-tracker/core';
 import { CrunchyrollError, fetchCrunchyrollHistory, startCrunchyrollTokenCapture } from '../lib/crunchyroll-api.ts';
+import { resolveDubInfo } from '../lib/crunchyroll-catalog.ts';
 import type { BackgroundMessage, HistoryResult, Status } from '../lib/messages.ts';
 import { clearMappings, getAuth, getEvents, setAuth } from '../lib/storage.ts';
 import { handleWatched } from '../lib/tracker.ts';
@@ -37,6 +38,18 @@ async function handle(message: BackgroundMessage): Promise<unknown> {
         const error =
           err instanceof CrunchyrollError ? err.message : `Falló la lectura del historial: ${(err as Error).message}`;
         const result: HistoryResult = { ok: false, error };
+        return result;
+      }
+    }
+    case 'dub-info': {
+      try {
+        const result: DubInfoResponse = {
+          ok: true,
+          results: await resolveDubInfo(message.items, { allowOpenTab: message.allowOpenTab }),
+        };
+        return result;
+      } catch (err) {
+        const result: DubInfoResponse = { ok: false, error: (err as Error).message };
         return result;
       }
     }

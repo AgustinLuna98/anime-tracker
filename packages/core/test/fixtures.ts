@@ -1,4 +1,4 @@
-import type { Media } from '../src/index.ts';
+import type { Media, MediaListStatus, ProfileEntry, RecMedia } from '../src/index.ts';
 
 let nextId = 1;
 export function makeMedia(overrides: Partial<Media> & { romaji?: string; english?: string } = {}): Media {
@@ -18,4 +18,27 @@ export function makeMedia(overrides: Partial<Media> & { romaji?: string; english
     relations: { edges: [] },
     ...rest,
   };
+}
+
+export function makeRecMedia(overrides: Partial<RecMedia> & { romaji?: string } = {}): RecMedia {
+  const { romaji, ...rest } = overrides;
+  return {
+    ...makeMedia({ romaji }),
+    genres: [],
+    averageScore: 75,
+    isAdult: false,
+    externalLinks: null,
+    hasSpanishVoices: false,
+    ...rest,
+  };
+}
+
+let nextUpdated = 1;
+export function makeEntry(
+  status: MediaListStatus,
+  media: Partial<RecMedia> & { romaji?: string } = {},
+  extra: Partial<Omit<ProfileEntry, 'media' | 'status'>> = {},
+): ProfileEntry {
+  const m = makeRecMedia(media);
+  return { mediaId: m.id, status, progress: status === 'COMPLETED' ? (m.episodes ?? 12) : 0, score: 0, updatedAt: nextUpdated++, media: m, ...extra };
 }

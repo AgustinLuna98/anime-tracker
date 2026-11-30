@@ -79,10 +79,30 @@ function waitForToken(timeoutMs: number): Promise<boolean> {
 
 export class CrunchyrollError extends Error {}
 
+function isFresh(a: CrAuth | null): a is CrAuth {
+  return a !== null && Date.now() - a.capturedAt < TOKEN_MAX_AGE_MS;
+}
+
+/** Hay un token de Crunchyroll reciente (p. ej. porque crunchyroll.com está abierto en otra pestaña). */
+export async function hasFreshCrToken(): Promise<boolean> {
+  await restore();
+  return isFresh(auth);
+}
+
+let opening: Promise<CrAuth> | null = null;
+
 /** Consigue un token reciente. Si no hay, abre crunchyroll.com en segundo plano para que la web pida uno. */
 async function ensureAuth(forceFresh = false): Promise<CrAuth> {
   await restore();
-  if (!forceFresh && auth && Date.now() - auth.capturedAt < TOKEN_MAX_AGE_MS) return auth;
+  if (!forceFresh && isFresh(auth)) return auth;
+  // Si ya hay una pestaña abriéndose, esperar esa en vez de abrir otra.
+  opening ??= openForToken().finally(() => {
+    opening = null;
+  });
+  return opening;
+}
+
+async function openForToken(): Promise<CrAuth> {
   const tab = await browser.tabs.create({ url: 'https://www.crunchyroll.com/history', active: false });
   try {
     const ok = await waitForToken(30_000);
@@ -173,4 +193,29 @@ export function fetchCrunchyrollEpisode(episodeId: string): Promise<CrunchyrollE
     const panel = (body as { data?: CrPanel[] } | null)?.data?.[0];
     return crunchyrollEpisodeInfo(panel);
   });
+}
+
+/**
+ * GET a la API de Crunchyroll con tu sesión. Devuelve null si no hay token:
+ * sin `allowOpenTab` nunca abre pestañas (solo usa un token reciente).
+ */
+export async function crGet(url: string, opts: { allowOpenTab: boolean }): Promise<{ status: number; body: unknown } | null> {
+  await restore();
+  try {
+    if (!opts.allowOpenTab) {
+      // Sin permiso: solo el token que ya hay. No pasa por ensureAuth, que es la que abre pestañas.
+      const current = auth;
+      if (!isFresh(current)) return null;
+      return await getJson(url, current);
+    }
+    try {
+      return await getJson(url, await ensureAuth());
+    } catch (err) {
+      if (!(err instanceof UnauthorizedError)) throw err;
+      return await getJson(url, await ensureAuth(true));
+    }
+  } catch (err) {
+    if (err instanceof UnauthorizedError || err instanceof CrunchyrollError) return null;
+    throw err;
+  }
 }

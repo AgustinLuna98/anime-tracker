@@ -1,4 +1,4 @@
-import type { WatchGroup } from '@anime-tracker/core';
+import type { DubRequestItem, WatchGroup } from '@anime-tracker/core';
 
 export type WatchedPayload =
   | {
@@ -21,6 +21,7 @@ export type BackgroundMessage =
   | { type: 'disconnect' }
   | { type: 'reset-mappings' }
   | { type: 'crunchyroll-history' }
+  | { type: 'dub-info'; items: DubRequestItem[]; allowOpenTab: boolean }
   | { type: 'episode-watched'; payload: WatchedPayload };
 
 export interface TrackEvent {

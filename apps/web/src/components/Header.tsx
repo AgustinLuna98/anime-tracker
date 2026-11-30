@@ -1,9 +1,15 @@
 import { useSession } from '../session.tsx';
 
-export type Tab = 'watching' | 'completed' | 'import';
+export type Tab = 'watching' | 'recs' | 'completed' | 'import';
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
+const TABS: { id: Tab; label: string; short?: string; icon: string }[] = [
   { id: 'watching', label: 'Siguiendo', icon: 'M8 5v14l11-7z' },
+  {
+    id: 'recs',
+    label: 'Recomendaciones',
+    short: 'Recomendados',
+    icon: 'm12 17.3 6.2 3.7-1.6-7 5.4-4.7-7.2-.6L12 2 9.2 8.7 2 9.3l5.4 4.7-1.6 7z',
+  },
   { id: 'completed', label: 'Completados', icon: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z' },
   { id: 'import', label: 'Importar', icon: 'M5 20h14v-2H5zm7-18-5.5 5.5 1.41 1.41L11 5.83V16h2V5.83l3.09 3.08 1.41-1.41z' },
 ];
@@ -50,7 +56,7 @@ export default function Header({ tab, onTab, onLogout }: { tab: Tab; onTab: (t: 
             <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden>
               <path d={t.icon} />
             </svg>
-            {t.label}
+            {t.short ?? t.label}
           </button>
         ))}
       </nav>

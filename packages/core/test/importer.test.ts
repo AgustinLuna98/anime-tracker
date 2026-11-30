@@ -76,3 +76,13 @@ describe('planImport', () => {
     expect(plans[0]).toMatchObject({ mediaId: a.id, progress: 6 });
   });
 });
+
+describe('buildImportCandidates con errores', () => {
+  it('marca para reintentar en vez de descartar en silencio', async () => {
+    const [c] = await buildImportCandidates(
+      [{ key: 'a', show: 'Frieren', season: 1, episodeTitles: [], watched: 3, lastWatched: null }],
+      { search: async () => { throw new Error('Too Many Requests.'); }, fetchById: async () => makeMedia() },
+    );
+    expect(c).toMatchObject({ media: null, selected: false, error: 'Too Many Requests.' });
+  });
+});

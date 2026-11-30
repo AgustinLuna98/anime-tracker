@@ -78,3 +78,52 @@ export async function saveEntry(token: string, input: SaveEntryInput): Promise<L
   );
   return data.SaveMediaListEntry;
 }
+
+export interface SaveEntriesResult {
+  saved: SaveEntryInput[];
+  failed: { input: SaveEntryInput; error: string }[];
+}
+
+/**
+ * Guarda varias entradas usando pocos pedidos: junta hasta `batchSize`
+ * mutaciones por pedido (con alias). Si un lote falla, reintenta esos de a
+ * uno para saber cuál fue.
+ */
+export async function saveEntries(
+  token: string,
+  inputs: SaveEntryInput[],
+  onProgress?: (done: number, total: number) => void,
+  batchSize = 10,
+): Promise<SaveEntriesResult> {
+  const result: SaveEntriesResult = { saved: [], failed: [] };
+  let done = 0;
+  for (let i = 0; i < inputs.length; i += batchSize) {
+    const batch = inputs.slice(i, i + batchSize);
+    const vars: Record<string, unknown> = {};
+    const params: string[] = [];
+    const fields: string[] = [];
+    batch.forEach((input, n) => {
+      vars[`m${n}`] = input.mediaId;
+      vars[`s${n}`] = input.status;
+      vars[`p${n}`] = input.progress;
+      params.push(`$m${n}: Int, $s${n}: MediaListStatus, $p${n}: Int`);
+      fields.push(`e${n}: SaveMediaListEntry(mediaId: $m${n}, status: $s${n}, progress: $p${n}) { id }`);
+    });
+    try {
+      await anilistRequest(`mutation SaveEntries(${params.join(', ')}) { ${fields.join(' ')} }`, vars, token);
+      result.saved.push(...batch);
+    } catch {
+      for (const input of batch) {
+        try {
+          await saveEntry(token, input);
+          result.saved.push(input);
+        } catch (err) {
+          result.failed.push({ input, error: (err as Error).message });
+        }
+      }
+    }
+    done += batch.length;
+    onProgress?.(done, inputs.length);
+  }
+  return result;
+}

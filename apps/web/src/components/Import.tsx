@@ -6,10 +6,11 @@ import {
   groupNetflixHistory,
   parseNetflixCsv,
   planImport,
-  saveEntry,
+  saveEntries,
   searchAnime,
   type ImportCandidate,
   type Media,
+  type PlannedSave,
   type WatchGroup,
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
@@ -17,6 +18,7 @@ import { useState } from 'react';
 import { EXTENSION_ZIP, requestCrunchyrollHistory, useExtension } from '../extension.ts';
 import { formatDate, plural } from '../format.ts';
 import { useSession } from '../session.tsx';
+import RateLimitNotice from './RateLimitNotice.tsx';
 
 type Source = 'netflix' | 'crunchyroll';
 
@@ -28,7 +30,10 @@ type Phase =
   | { name: 'matching'; done: number; total: number }
   | { name: 'review' }
   | { name: 'saving'; done: number; total: number }
-  | { name: 'done'; saved: number; skipped: number; failed: string[] };
+  | { name: 'done'; saved: number; skipped: number; failed: PlannedSave[] };
+
+/** Segundos aproximados por consulta a AniList (límite de 30 por minuto). */
+const SECONDS_PER_REQUEST = 2.1;
 
 export default function Import({ onDone }: { onDone: () => void }) {
   const { token, viewer } = useSession();
@@ -37,6 +42,10 @@ export default function Import({ onDone }: { onDone: () => void }) {
   const [candidates, setCandidates] = useState<ImportCandidate[]>([]);
   const [showUnmatched, setShowUnmatched] = useState(false);
   const [source, setSource] = useState<Source>('netflix');
+  const [groups, setGroups] = useState<WatchGroup[]>([]);
+  const [retrying, setRetrying] = useState(false);
+
+  const searchDeps = { search: (q: string) => searchAnime(q, token), fetchById: (id: number) => fetchMedia(id, token) };
 
   async function handleFile(file: File) {
     const rows = parseNetflixCsv(await file.text());
@@ -67,14 +76,13 @@ export default function Import({ onDone }: { onDone: () => void }) {
     }
   }
 
-  async function handleGroups(groups: WatchGroup[], from: Source) {
+  async function handleGroups(newGroups: WatchGroup[], from: Source) {
     setSource(from);
-    setPhase({ name: 'matching', done: 0, total: groups.length });
+    setGroups(newGroups);
+    setPhase({ name: 'matching', done: 0, total: newGroups.length });
     try {
-      const result = await buildImportCandidates(
-        groups,
-        { search: (q) => searchAnime(q, token), fetchById: (id) => fetchMedia(id, token) },
-        (done, total) => setPhase({ name: 'matching', done, total }),
+      const result = await buildImportCandidates(newGroups, searchDeps, (done, total) =>
+        setPhase({ name: 'matching', done, total }),
       );
       setCandidates(result);
       setPhase({ name: 'review' });
@@ -87,23 +95,41 @@ export default function Import({ onDone }: { onDone: () => void }) {
     setCandidates((list) => list.map((c) => (c.key === key ? { ...c, ...patch } : c)));
   }
 
+  /** Vuelve a buscar solo los títulos cuya búsqueda falló (p. ej. por el límite de AniList). */
+  async function retryFailedSearches() {
+    const keys = new Set(candidates.filter((c) => c.error).map((c) => c.key));
+    setRetrying(true);
+    try {
+      const fresh = await buildImportCandidates(
+        groups.filter((g) => keys.has(g.key)),
+        searchDeps,
+      );
+      const byKey = new Map(fresh.map((c) => [c.key, c]));
+      setCandidates((list) => list.map((c) => byKey.get(c.key) ?? c));
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  async function savePlans(plans: PlannedSave[], skipped: number) {
+    setPhase({ name: 'saving', done: 0, total: plans.length });
+    const { failed } = await saveEntries(
+      token,
+      plans.map(({ mediaId, status, progress }) => ({ mediaId, status, progress })),
+      (done, total) => setPhase({ name: 'saving', done, total }),
+    );
+    const failedIds = new Set(failed.map((f) => f.input.mediaId));
+    const failedPlans = plans.filter((p) => failedIds.has(p.mediaId));
+    await queryClient.invalidateQueries({ queryKey: ['watching'] });
+    await queryClient.invalidateQueries({ queryKey: ['completed'] });
+    setPhase({ name: 'done', saved: plans.length - failedPlans.length, skipped, failed: failedPlans });
+  }
+
   async function runImport() {
     const existing = await fetchListProgress(token, viewer.id);
     const plans = planImport(candidates, existing);
     const selected = new Set(candidates.filter((c) => c.selected && c.media).map((c) => c.media!.id)).size;
-    const failed: string[] = [];
-    setPhase({ name: 'saving', done: 0, total: plans.length });
-    for (const [i, { media, ...input }] of plans.entries()) {
-      try {
-        await saveEntry(token, input);
-      } catch {
-        failed.push(displayTitle(media));
-      }
-      setPhase({ name: 'saving', done: i + 1, total: plans.length });
-    }
-    await queryClient.invalidateQueries({ queryKey: ['watching'] });
-    await queryClient.invalidateQueries({ queryKey: ['completed'] });
-    setPhase({ name: 'done', saved: plans.length - failed.length, skipped: selected - plans.length, failed });
+    await savePlans(plans, selected - plans.length);
   }
 
   if (phase.name === 'upload')
@@ -127,11 +153,15 @@ export default function Import({ onDone }: { onDone: () => void }) {
           {phase.name === 'matching' ? 'Buscando tus series en AniList…' : 'Guardando en tu lista…'}
         </p>
         <p className="mt-1 text-sm text-muted">
-          {phase.done} de {phase.total}. AniList limita los pedidos, así que puede tardar un poco.
+          {phase.done} de {phase.total}.{' '}
+          {phase.name === 'matching' && phase.total - phase.done > 5
+            ? `Quedan ≈ ${Math.max(1, Math.round(((phase.total - phase.done) * SECONDS_PER_REQUEST) / 60))} min: AniList permite pocas consultas por minuto.`
+            : 'AniList limita las consultas, así que puede tardar un poco.'}
         </p>
         <div className="mt-5 h-2 overflow-hidden rounded-full bg-line">
           <div className="bg-accent-gradient h-full transition-all" style={{ width: `${(phase.done / Math.max(1, phase.total)) * 100}%` }} />
         </div>
+        <RateLimitNotice />
       </div>
     );
 
@@ -144,7 +174,15 @@ export default function Import({ onDone }: { onDone: () => void }) {
           {phase.skipped > 0 && ` ${plural(phase.skipped, 'anime')} ya tenía${phase.skipped === 1 ? '' : 'n'} igual o más progreso.`}
         </p>
         {phase.failed.length > 0 && (
-          <p className="mt-3 text-sm text-red-300">No se pudieron guardar: {phase.failed.join(', ')}</p>
+          <div className="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            <p>No se pudieron guardar: {phase.failed.map((p) => displayTitle(p.media)).join(', ')}</p>
+            <button
+              className="mt-2 rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line"
+              onClick={() => savePlans(phase.failed, 0)}
+            >
+              Reintentar los que fallaron
+            </button>
+          </div>
         )}
         <button onClick={onDone} className="bg-accent-gradient mt-6 rounded-xl px-5 py-2.5 font-medium text-white">
           Ver lo que estoy siguiendo
@@ -153,7 +191,8 @@ export default function Import({ onDone }: { onDone: () => void }) {
     );
 
   const matched = candidates.filter((c) => c.media);
-  const unmatched = candidates.filter((c) => !c.media);
+  const unmatched = candidates.filter((c) => !c.media && !c.error);
+  const errored = candidates.filter((c) => c.error);
   const selectedCount = candidates.filter((c) => c.selected && c.media).length;
   const rows = showUnmatched ? [...matched, ...unmatched] : matched;
 
@@ -172,6 +211,27 @@ export default function Import({ onDone }: { onDone: () => void }) {
           </button>
         )}
       </div>
+
+      {errored.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <span>
+            No pude buscar {plural(errored.length, 'título')} porque AniList pidió una pausa:{' '}
+            {errored
+              .slice(0, 4)
+              .map((c) => c.show)
+              .join(', ')}
+            {errored.length > 4 ? '…' : ''}
+          </span>
+          <button
+            disabled={retrying}
+            onClick={retryFailedSearches}
+            className="rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line disabled:opacity-50"
+          >
+            {retrying ? 'Buscando…' : 'Reintentar'}
+          </button>
+          {retrying && <RateLimitNotice />}
+        </div>
+      )}
 
       <ul className="space-y-2">
         {rows.map((c) => (

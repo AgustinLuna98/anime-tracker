@@ -15,6 +15,8 @@ export interface ImportCandidate {
   seasonExact: boolean;
   alternatives: Media[];
   selected: boolean;
+  /** Si la búsqueda falló (p. ej. AniList limitó las consultas). Se puede reintentar. */
+  error?: string;
 }
 
 export interface ImportDeps {
@@ -67,6 +69,7 @@ export async function buildImportCandidates(
     if (!p) {
       p = deps.fetchById(id);
       mediaCache.set(id, p);
+      p.catch(() => mediaCache.delete(id));
     }
     return p;
   };
@@ -75,39 +78,53 @@ export async function buildImportCandidates(
   let done = 0;
   for (const group of groups) {
     const isMovie = group.season === null;
-    const results = await search(group.show).catch(() => [] as Media[]);
-    const ranked = rankCandidates(group.show, results, isMovie);
-    const best = ranked[0];
-
-    let media: Media | null = null;
-    let score = 0;
-    let seasonExact = true;
-    if (best && best.score >= MIN_MATCH_SCORE) {
-      score = best.score;
-      media = best.media;
-      if (!isMovie && group.season && group.season > 1) {
-        const found = await findSeason(best.media, group.season, fetchById).catch(() => ({
-          media: best.media,
-          exact: false,
-        }));
-        media = found.media;
-        seasonExact = found.exact;
-        if (!found.exact) score = Math.min(score, AUTO_SELECT_SCORE - 0.01);
-      }
-    }
-
-    result.push({
+    const base = {
       key: group.key,
       show: group.show,
       season: group.season,
       watched: group.watched,
       lastWatched: group.lastWatched,
-      media,
-      score,
-      seasonExact,
-      alternatives: ranked.map((r) => r.media).filter((m) => m.id !== media?.id),
-      selected: media !== null && score >= AUTO_SELECT_SCORE,
-    });
+    };
+    try {
+      const results = await search(group.show);
+      const ranked = rankCandidates(group.show, results, isMovie);
+      const best = ranked[0];
+
+      let media: Media | null = null;
+      let score = 0;
+      let seasonExact = true;
+      if (best && best.score >= MIN_MATCH_SCORE) {
+        score = best.score;
+        media = best.media;
+        if (!isMovie && group.season && group.season > 1) {
+          const found = await findSeason(best.media, group.season, fetchById);
+          media = found.media;
+          seasonExact = found.exact;
+          if (!found.exact) score = Math.min(score, AUTO_SELECT_SCORE - 0.01);
+        }
+      }
+
+      result.push({
+        ...base,
+        media,
+        score,
+        seasonExact,
+        alternatives: ranked.map((r) => r.media).filter((m) => m.id !== media?.id),
+        selected: media !== null && score >= AUTO_SELECT_SCORE,
+      });
+    } catch (err) {
+      // No lo damos por "no es anime": lo marcamos para reintentar.
+      searchCache.delete(group.show);
+      result.push({
+        ...base,
+        media: null,
+        score: 0,
+        seasonExact: true,
+        alternatives: [],
+        selected: false,
+        error: (err as Error).message || 'Error al buscar en AniList',
+      });
+    }
     onProgress?.(++done, groups.length);
   }
   return result;
