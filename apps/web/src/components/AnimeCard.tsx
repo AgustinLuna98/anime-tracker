@@ -16,6 +16,7 @@ export default function AnimeCard({
   saving: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const { media, progress } = entry;
   const title = displayTitle(media);
   const total = media.episodes;
@@ -79,6 +80,7 @@ export default function AnimeCard({
               type="button"
               aria-expanded={editing}
               title="Marcar hasta qué capítulo viste"
+              disabled={busy}
               onClick={() => setEditing((open) => !open)}
               className="-mx-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-2"
             >
@@ -99,7 +101,13 @@ export default function AnimeCard({
         </div>
 
         {editing && (
-          <ProgressEditor media={media} progress={progress} onSave={onSaveProgress} onClose={() => setEditing(false)} />
+          <ProgressEditor
+            media={media}
+            progress={progress}
+            onSave={onSaveProgress}
+            onClose={() => setEditing(false)}
+            onBusyChange={setBusy}
+          />
         )}
 
         <div className="flex gap-2">

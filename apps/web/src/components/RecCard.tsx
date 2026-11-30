@@ -1,4 +1,4 @@
-import { displayTitle, dubLabel, genreLabel, type DubBadge, type ProgressUpdate, type RecItem } from '@anime-tracker/core';
+import { canMarkWatched, displayTitle, dubLabel, genreLabel, type DubBadge, type ProgressUpdate, type RecItem } from '@anime-tracker/core';
 import { useState } from 'react';
 import { crunchyrollLink } from '../recommendations.ts';
 import ProgressEditor from './ProgressEditor.tsx';
@@ -27,8 +27,8 @@ export default function RecCard({
   /** Mostrar "Quiero verlo" (no en lo que ya estás viendo). */
   canPlan: boolean;
   onPlan: () => Promise<void>;
-  /** "Ya lo vi" (en las filas de cosas que no empezaste). */
-  onWatched?: () => Promise<void>;
+  /** "Ya lo vi" (en las filas de cosas que no empezaste); con `update`, hasta el ep que dijiste. */
+  onWatched?: (update?: ProgressUpdate) => Promise<void>;
   /** "Vi hasta el ep N" (en "Para retomar"). */
   onSaveProgress?: (update: ProgressUpdate) => Promise<void>;
 }) {
@@ -38,6 +38,9 @@ export default function RecCard({
   const [marking, setMarking] = useState(false);
   const [markError, setMarkError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // En emisión sin fecha del próximo ep no sabemos cuánto salió: "Ya lo vi" pregunta hasta qué ep.
+  const askEpisode = !!onWatched && !canMarkWatched(media);
   const title = displayTitle(media);
   const genres = media.genres.slice(0, 2).map(genreLabel).join(', ');
   const label = dubLabel(badge, badgeLevel);
@@ -58,6 +61,7 @@ export default function RecCard({
 
   const watched = async () => {
     if (!onWatched) return;
+    if (askEpisode) return setEditing((open) => busy || !open);
     setMarking(true);
     setMarkError(null);
     try {
@@ -113,6 +117,7 @@ export default function RecCard({
           type="button"
           aria-expanded={editing}
           title="Marcar hasta qué capítulo viste"
+          disabled={busy}
           onClick={() => setEditing((open) => !open)}
           className="-mx-1 mt-1 rounded-md px-1 py-0.5 text-left text-xs text-white/75 hover:bg-surface-2 hover:text-white"
         >
@@ -121,9 +126,16 @@ export default function RecCard({
       ) : (
         <p className="mt-1.5 line-clamp-2 text-xs text-white/75">{item.reason}</p>
       )}
-      {editing && onSaveProgress && item.progress !== undefined && (
+      {editing && (onSaveProgress || onWatched) && (
         <div className="mt-1.5">
-          <ProgressEditor compact media={media} progress={item.progress} onSave={onSaveProgress} onClose={() => setEditing(false)} />
+          <ProgressEditor
+            compact
+            media={media}
+            progress={item.progress ?? 0}
+            onSave={onSaveProgress ?? ((update) => onWatched!(update))}
+            onClose={() => setEditing(false)}
+            onBusyChange={setBusy}
+          />
         </div>
       )}
 
@@ -140,7 +152,8 @@ export default function RecCard({
         {onWatched && (
           <button
             onClick={watched}
-            disabled={marking}
+            disabled={marking || busy}
+            aria-expanded={askEpisode ? editing : undefined}
             title="Ya lo viste en otro lado: se guarda como visto y sale de las recomendaciones"
             className="rounded-lg border border-line px-2 py-1.5 text-xs font-medium hover:bg-surface-2 disabled:opacity-50"
           >

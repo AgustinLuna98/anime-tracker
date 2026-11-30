@@ -112,7 +112,7 @@ export default function Recommendations() {
             unconfirmed={v.unconfirmed}
             canPlan={canPlan}
             onPlan={() => recs.markPlanned(item.media.id)}
-            onWatched={canPlan ? () => recs.markWatched(item.media.id) : undefined}
+            onWatched={canPlan ? (update) => recs.markWatched(item.media.id, update) : undefined}
             onSaveProgress={canPlan ? undefined : (update) => recs.updateProgress(item.media.id, update)}
           />
         );

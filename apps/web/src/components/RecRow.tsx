@@ -17,7 +17,7 @@ export default function RecRow({
   loading?: boolean;
   /** Los filtros la dejaron vacía. */
   empty?: boolean;
-  /** Cambia cuando cambian las tarjetas: la fila vuelve al principio. */
+  /** Los ids de las tarjetas: si aparece una nueva, la fila vuelve al principio. */
   resetKey?: string;
   children?: ReactNode;
 }) {
@@ -33,9 +33,14 @@ export default function RecRow({
     setMore((prev) => (prev.before === before && prev.after === after ? prev : { before, after }));
   }, []);
 
-  // Si llegan tarjetas nuevas adelante, el navegador se queda "enganchado" en la que estaba: volver al inicio.
+  // Si llegan tarjetas nuevas, el navegador se queda "enganchado" en la que estaba: volver al inicio.
+  // Si solo se fueron algunas (por ejemplo "Ya lo vi"), la fila se queda donde estabas.
+  const shownIds = useRef<Set<string>>(new Set());
   useLayoutEffect(() => {
-    scroller.current?.scrollTo({ left: 0 });
+    const ids = (resetKey ?? '').split(',').filter(Boolean);
+    const arrived = ids.some((id) => !shownIds.current.has(id));
+    shownIds.current = new Set(ids);
+    if (arrived) scroller.current?.scrollTo({ left: 0 });
     measure();
   }, [resetKey, loading, empty, measure]);
 

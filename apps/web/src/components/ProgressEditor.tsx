@@ -7,12 +7,15 @@ export default function ProgressEditor({
   progress,
   onSave,
   onClose,
+  onBusyChange,
   compact = false,
 }: {
-  media: Pick<Media, 'episodes' | 'nextAiringEpisode'>;
+  media: Pick<Media, 'episodes' | 'nextAiringEpisode' | 'status'>;
   progress: number;
   onSave: (update: ProgressUpdate) => Promise<void>;
   onClose: () => void;
+  /** Avisa cuándo está guardando: mientras tanto no se puede cerrar (si falla, el error tiene que verse). */
+  onBusyChange?: (busy: boolean) => void;
   /** Para tarjetas angostas: un control por renglón. */
   compact?: boolean;
 }) {
@@ -22,7 +25,7 @@ export default function ProgressEditor({
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const max = maxProgress(media);
-  const update = progressUpdate(media, text.trim() === '' ? Number.NaN : Number(text));
+  const update = progressUpdate(media, text.trim() === '' ? Number.NaN : Number(text), progress);
   const unchanged = update !== null && update.progress === progress && update.status === 'CURRENT';
 
   useEffect(() => {
@@ -31,13 +34,16 @@ export default function ProgressEditor({
 
   const save = async (change: ProgressUpdate) => {
     setSaving(true);
+    onBusyChange?.(true);
     setError(null);
     try {
       await onSave(change);
+      onBusyChange?.(false);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setSaving(false);
+      onBusyChange?.(false);
     }
   };
 
@@ -50,7 +56,7 @@ export default function ProgressEditor({
     <form
       noValidate
       onSubmit={submit}
-      onKeyDown={(e) => e.key === 'Escape' && onClose()}
+      onKeyDown={(e) => e.key === 'Escape' && !saving && onClose()}
       className={`space-y-2 rounded-xl bg-surface-2 ${compact ? 'p-2 text-xs' : 'p-3 text-sm'}`}
     >
       <div className="flex flex-wrap items-center gap-2">

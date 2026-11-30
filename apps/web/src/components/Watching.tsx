@@ -2,6 +2,7 @@ import { fetchWatching, saveEntry, type MediaListEntry, type ProgressUpdate } fr
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session.tsx';
 import AnimeCard from './AnimeCard.tsx';
+import RateLimitNotice from './RateLimitNotice.tsx';
 
 export default function Watching({ onImport, onCompleted }: { onImport: () => void; onCompleted: () => void }) {
   const { token, viewer } = useSession();
@@ -38,7 +39,12 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
   // El estado cambia recién al guardar, así la tarjeta (y su editor) no salta de sección mientras guarda.
   const update = useMutation({
     mutationFn: ({ entry, change }: { entry: MediaListEntry; change: ProgressUpdate }) =>
-      saveEntry(token, { mediaId: entry.mediaId, ...change }),
+      saveEntry(token, {
+        mediaId: entry.mediaId,
+        progress: change.progress,
+        // Una repetición sigue siendo repetición hasta que la terminás.
+        status: entry.status === 'REPEATING' && change.status === 'CURRENT' ? 'REPEATING' : change.status,
+      }),
     onMutate: async ({ entry, change }) => {
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<MediaListEntry[]>(key);
@@ -114,6 +120,7 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
 
   return (
     <div className="space-y-8">
+      <RateLimitNotice />
       {increment.isError && (
         <p className="rounded-xl bg-red-500/10 px-4 py-2 text-sm text-red-300">
           No se pudo guardar: {increment.error.message}

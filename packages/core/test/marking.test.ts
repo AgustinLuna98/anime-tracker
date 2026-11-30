@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canFinish, maxProgress, progressUpdate, watchedUpdate } from '../src/index.ts';
+import { canFinish, canMarkWatched, maxProgress, progressUpdate, watchedUpdate } from '../src/index.ts';
 import { makeMedia } from './fixtures.ts';
 
 const airing = (next: number, episodes: number | null = null) =>
@@ -38,6 +38,12 @@ describe('progressUpdate', () => {
     expect(progressUpdate(airing(8, 12), 12)).toEqual({ status: 'CURRENT', progress: 7 });
   });
 
+  it('nunca baja de lo que ya tenías por el tope de emisión (Netflix puede ir adelantado)', () => {
+    expect(progressUpdate(airing(8), 11, 10)).toEqual({ status: 'CURRENT', progress: 10 });
+    expect(progressUpdate(airing(8), 5, 10)).toEqual({ status: 'CURRENT', progress: 5 });
+    expect(progressUpdate(airing(8), 9, 3)).toEqual({ status: 'CURRENT', progress: 7 });
+  });
+
   it('sin total ni emisión no hay tope', () => {
     expect(progressUpdate(makeMedia({ episodes: null }), 30)).toEqual({ status: 'CURRENT', progress: 30 });
   });
@@ -58,10 +64,30 @@ describe('watchedUpdate', () => {
   });
 });
 
+const unscheduled = (status: string, episodes: number | null = 24) => makeMedia({ status, episodes, nextAiringEpisode: null });
+
 describe('canFinish', () => {
   it('solo con total conocido y fuera de emisión', () => {
     expect(canFinish(makeMedia({ episodes: 12 }))).toBe(true);
     expect(canFinish(makeMedia({ episodes: null }))).toBe(false);
     expect(canFinish(airing(8, 12))).toBe(false);
+  });
+
+  it('en emisión o en pausa aunque AniList no tenga fecha del próximo', () => {
+    expect(canFinish(unscheduled('RELEASING'))).toBe(false);
+    expect(canFinish(unscheduled('HIATUS'))).toBe(false);
+  });
+});
+
+describe('canMarkWatched', () => {
+  it('se puede en un toque si terminó o si se sabe cuánto salió', () => {
+    expect(canMarkWatched(makeMedia({ episodes: 12 }))).toBe(true);
+    expect(canMarkWatched(makeMedia({ episodes: null }))).toBe(true);
+    expect(canMarkWatched(airing(8))).toBe(true);
+  });
+
+  it('no, si está en emisión y no se sabe cuánto salió (hay que decir hasta qué ep)', () => {
+    expect(canMarkWatched(unscheduled('RELEASING'))).toBe(false);
+    expect(canMarkWatched(unscheduled('HIATUS', null))).toBe(false);
   });
 });
