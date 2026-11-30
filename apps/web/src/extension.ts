@@ -1,4 +1,4 @@
-import { reviveWatchGroups, type WatchGroup } from '@anime-tracker/core';
+import { reviveWatchGroups, type CrDubResult, type DubRequestItem, type WatchGroup } from '@anime-tracker/core';
 import { useEffect, useState } from 'react';
 
 const FROM_APP = 'anime-tracker-app';
@@ -44,5 +44,37 @@ export function requestCrunchyrollHistory(timeoutMs = 180_000): Promise<Crunchyr
     }
     window.addEventListener('message', onMessage);
     window.postMessage({ source: FROM_APP, type: 'crunchyroll-history', requestId }, window.location.origin);
+  });
+}
+
+/** La extensión sabe consultar el doblaje desde la versión 0.2.0. */
+export function supportsDubInfo(version: string | null): boolean {
+  if (!version) return false;
+  const [major = 0, minor = 0] = version.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  return major > 0 || minor >= 2;
+}
+
+/**
+ * Le pide a la extensión el doblaje de Crunchyroll. Sin `allowOpenTab` solo usa
+ * lo que ya sabe o un token reciente (nunca abre pestañas). Si no responde, {}.
+ */
+export function requestDubInfo(items: DubRequestItem[], allowOpenTab: boolean): Promise<Record<number, CrDubResult>> {
+  if (items.length === 0) return Promise.resolve({});
+  const requestId = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      resolve({});
+    }, allowOpenTab ? 180_000 : 8_000);
+    function onMessage(e: MessageEvent) {
+      const data = e.data as { source?: string; type?: string; requestId?: string; ok?: boolean; results?: Record<number, CrDubResult> };
+      if (e.source !== window || data?.source !== FROM_EXT || data.type !== 'dub-info-result') return;
+      if (data.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(data.ok && data.results ? data.results : {});
+    }
+    window.addEventListener('message', onMessage);
+    window.postMessage({ source: FROM_APP, type: 'dub-info', requestId, items, allowOpenTab }, window.location.origin);
   });
 }

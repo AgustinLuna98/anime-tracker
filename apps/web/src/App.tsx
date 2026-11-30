@@ -6,6 +6,7 @@ import Completed from './components/Completed.tsx';
 import Header, { type Tab } from './components/Header.tsx';
 import Import from './components/Import.tsx';
 import Login from './components/Login.tsx';
+import Recommendations from './components/Recommendations.tsx';
 import Watching from './components/Watching.tsx';
 import { SessionContext } from './session.tsx';
 
@@ -14,7 +15,7 @@ const TAB_KEY = 'anime-tracker.tab';
 function readTab(): Tab {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    if (t === 'watching' || t === 'completed' || t === 'import') return t;
+    if (t === 'watching' || t === 'recs' || t === 'completed' || t === 'import') return t;
   } catch {
     /* sin almacenamiento */
   }
@@ -73,6 +74,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
       <Header tab={tab} onTab={setTab} onLogout={onLogout} />
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-4 sm:pb-10">
         {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('completed')} />}
+        {tab === 'recs' && <Recommendations />}
         {tab === 'completed' && <Completed />}
         {tab === 'import' && <Import onDone={() => setTab('watching')} />}
       </main>
