@@ -50,6 +50,13 @@ async function pause(ms: number, reason: RateLimitPause['reason']) {
   for (const l of pauseListeners) l(null);
 }
 
+/** Solo para tests: vuelve la cola y el reloj interno a cero. */
+export function resetAniListClientForTests(): void {
+  queue = Promise.resolve();
+  lastRequestAt = 0;
+  pauseListeners.clear();
+}
+
 interface GraphQLResponse<T> {
   data?: T | null;
   errors?: { message: string; status?: number }[];

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { anilistRequest, onRateLimitPause, saveEntries, type RateLimitPause } from '../src/index.ts';
+import { anilistRequest, onRateLimitPause, resetAniListClientForTests, saveEntries, type RateLimitPause } from '../src/index.ts';
 
 const ok = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
 const tooMany = (retryAfter?: number) =>
@@ -11,6 +11,7 @@ const tooMany = (retryAfter?: number) =>
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  resetAniListClientForTests();
   vi.useFakeTimers();
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
