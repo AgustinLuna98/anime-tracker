@@ -1,10 +1,12 @@
 import { APP_MATCHES } from '../lib/config.ts';
+import type { DubRequestItem } from '@anime-tracker/core';
 import type { BackgroundMessage } from '../lib/messages.ts';
 
 /*
  * Corre dentro de tu app. Hace dos cosas:
  *  1. Le pasa a la extensión tu sesión de AniList (la que guarda la app).
- *  2. Le hace de puente a la pantalla Importar para leer el historial de Crunchyroll.
+ *  2. Le hace de puente a la app para leer el historial de Crunchyroll (Importar)
+ *     y el doblaje de los animes (Recomendaciones).
  */
 
 const TOKEN_KEY = 'anime-tracker.token';
@@ -46,6 +48,19 @@ export default defineContentScript({
           post({ type: 'crunchyroll-history-result', requestId, ...result });
         } catch (err) {
           post({ type: 'crunchyroll-history-result', requestId, ok: false, error: (err as Error).message });
+        }
+      } else if (type === 'dub-info') {
+        const { items, allowOpenTab } = event.data as { items?: DubRequestItem[]; allowOpenTab?: boolean };
+        const message: BackgroundMessage = {
+          type: 'dub-info',
+          items: Array.isArray(items) ? items : [],
+          allowOpenTab: allowOpenTab === true,
+        };
+        try {
+          const result = (await browser.runtime.sendMessage(message)) as Record<string, unknown>;
+          post({ type: 'dub-info-result', requestId, ...result });
+        } catch (err) {
+          post({ type: 'dub-info-result', requestId, ok: false, error: (err as Error).message });
         }
       }
     });

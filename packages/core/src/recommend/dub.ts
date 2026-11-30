@@ -116,3 +116,14 @@ export function parseCrSearch(body: unknown): { id: string; title: string; audio
     return [{ id: item.id, title: item.title, audioLocales: localesOf(item) ?? [] }];
   });
 }
+
+/** Lo que la app le pide a la extensión para consultar el doblaje en Crunchyroll. */
+export interface DubRequestItem {
+  anilistId: number;
+  /** Títulos para buscar si no hay link (el primero es el principal). */
+  titles: string[];
+  crunchyrollUrl: string | null;
+  seasonIndex: number | null;
+}
+
+export type DubInfoResponse = { ok: true; results: Record<number, CrDubResult> } | { ok: false; error: string };
