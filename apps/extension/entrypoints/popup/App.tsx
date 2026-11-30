@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { APP_URL } from '../../lib/config.ts';
-import type { BackgroundMessage, Status } from '../../lib/messages.ts';
+import type { BackgroundMessage, SearchResult, Status, TrackResult } from '../../lib/messages.ts';
+import { mountPicker, PICKER_CSS } from '../../lib/picker.ts';
+import type { Unmatched } from '../../lib/storage.ts';
 
 const send = <T,>(message: BackgroundMessage) => browser.runtime.sendMessage(message) as Promise<T>;
 
@@ -13,9 +15,63 @@ function ago(ts: number): string {
   return `hace ${Math.round(h / 24)} d`;
 }
 
+function seen(u: Unmatched): string {
+  const parts = [u.source === 'crunchyroll' ? 'Crunchyroll' : 'Netflix'];
+  if (u.season !== null) parts.push(`temporada ${u.season}`);
+  if (u.maxEpisode !== null) parts.push(`viste hasta el ep ${u.maxEpisode}`);
+  return parts.join(' · ');
+}
+
+/** Una serie que no encontramos: "Elegir anime" abre el buscador, "No es anime" la descarta. */
+function UnmatchedItem({ item, onChange }: { item: Unmatched; onChange: (message?: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const changed = useRef(onChange);
+  changed.current = onChange;
+
+  useEffect(() => {
+    if (!open || !box.current) return;
+    const container = box.current;
+    const picker = mountPicker(container, {
+      query: item.show,
+      search: (query) => send<SearchResult>({ type: 'search-anime', query }),
+      pick: (media) => send<TrackResult>({ type: 'pick-anime', key: item.key, media }),
+      onPicked: (result) => changed.current(result.message),
+    });
+    picker.focus();
+    return () => container.replaceChildren();
+  }, [open, item.key, item.show]);
+
+  return (
+    <li className="event unmatched">
+      <span className="dot needs-review" />
+      <div className="grow">
+        <div>{item.show}</div>
+        <div className="muted small">{seen(item)}</div>
+        {!open && (
+          <div className="row">
+            <button className="btn small primary" onClick={() => setOpen(true)}>
+              Elegir anime
+            </button>
+            <button className="btn small" onClick={() => send({ type: 'dismiss-unmatched', key: item.key }).then(() => onChange())}>
+              No es anime
+            </button>
+          </div>
+        )}
+        <div ref={box} />
+      </div>
+    </li>
+  );
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const refresh = () => send<Status>({ type: 'get-status' }).then(setStatus);
+  const onUnmatchedChange = (message?: string) => {
+    setNotice(message ?? null);
+    void refresh();
+  };
 
   useEffect(() => {
     void refresh();
@@ -55,6 +111,19 @@ export default function App() {
             </a>
           </div>
         </div>
+      )}
+
+      <style>{PICKER_CSS}</style>
+      {notice && <p className="notice small">{notice}</p>}
+      {status.unmatched.length > 0 && (
+        <>
+          <h2>No los encontré en AniList</h2>
+          <ul className="events">
+            {status.unmatched.map((item) => (
+              <UnmatchedItem key={item.key} item={item} onChange={onUnmatchedChange} />
+            ))}
+          </ul>
+        </>
       )}
 
       <h2>Últimos registros</h2>

@@ -1,4 +1,5 @@
 import type { DubRequestItem, WatchGroup } from '@anime-tracker/core';
+import type { Unmatched } from './storage.ts';
 
 export type WatchedPayload =
   | {
@@ -22,7 +23,25 @@ export type BackgroundMessage =
   | { type: 'reset-mappings' }
   | { type: 'crunchyroll-history' }
   | { type: 'dub-info'; items: DubRequestItem[]; allowOpenTab: boolean }
-  | { type: 'episode-watched'; payload: WatchedPayload };
+  | { type: 'episode-watched'; payload: WatchedPayload }
+  | { type: 'search-anime'; query: string }
+  | { type: 'pick-anime'; key: string; media: AnimeChoice }
+  | { type: 'dismiss-unmatched'; key: string };
+
+/** Un resultado de búsqueda para elegir a mano. */
+export interface AnimeChoice {
+  id: number;
+  title: string;
+  /** Otro nombre, si es distinto (inglés o romaji). */
+  subtitle: string | null;
+  format: string | null;
+  year: number | null;
+  episodes: number | null;
+  cover: string | null;
+  siteUrl: string | null;
+}
+
+export type SearchResult = { ok: true; results: AnimeChoice[] } | { ok: false; error: string };
 
 export interface TrackEvent {
   at: number;
@@ -41,11 +60,14 @@ export interface TrackResult {
   message: string;
   /** No mostrar nada (p. ej. una serie que ya sabemos que no es anime). */
   silent?: boolean;
+  /** No la encontramos: el aviso ofrece buscarla a mano. */
+  unmatched?: { key: string; show: string };
 }
 
 export interface Status {
   viewer: { id: number; name: string; avatar: string | null } | null;
   events: TrackEvent[];
+  unmatched: Unmatched[];
 }
 
 export type HistoryResult = { ok: true; groups: WatchGroup[]; total: number } | { ok: false; error: string };
