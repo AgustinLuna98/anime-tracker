@@ -72,7 +72,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
     <SessionContext.Provider value={{ token, viewer: viewer.data }}>
       <Header tab={tab} onTab={setTab} onLogout={onLogout} />
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-4 sm:pb-10">
-        {tab === 'watching' && <Watching onImport={() => setTab('import')} />}
+        {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('completed')} />}
         {tab === 'completed' && <Completed />}
         {tab === 'import' && <Import onDone={() => setTab('watching')} />}
       </main>

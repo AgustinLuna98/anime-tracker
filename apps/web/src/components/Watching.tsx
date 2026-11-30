@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session.tsx';
 import AnimeCard from './AnimeCard.tsx';
 
-export default function Watching({ onImport }: { onImport: () => void }) {
+export default function Watching({ onImport, onCompleted }: { onImport: () => void; onCompleted: () => void }) {
   const { token, viewer } = useSession();
   const queryClient = useQueryClient();
   const key = ['watching', viewer.id];
@@ -53,10 +53,18 @@ export default function Watching({ onImport }: { onImport: () => void }) {
     return (
       <div className="mx-auto max-w-md py-16 text-center">
         <p className="text-lg font-medium">Todavía no estás siguiendo nada</p>
-        <p className="mt-2 text-muted">Importá tu historial de Netflix para arrancar con todo lo que ya viste.</p>
-        <button onClick={onImport} className="bg-accent-gradient mt-6 rounded-xl px-5 py-2.5 font-medium text-white">
-          Importar historial
-        </button>
+        <p className="mt-2 text-muted">
+          Acá aparece lo que estás viendo o dejaste en pausa. Si importaste series que ya terminaste, están en
+          Completados.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <button onClick={onImport} className="bg-accent-gradient rounded-xl px-5 py-2.5 font-medium text-white">
+            Importar historial
+          </button>
+          <button onClick={onCompleted} className="rounded-xl bg-surface-2 px-5 py-2.5 font-medium hover:bg-line">
+            Ver Completados
+          </button>
+        </div>
       </div>
     );
 
