@@ -28,6 +28,8 @@ export interface LinkIntent {
   cancelled: boolean;
   /** Época tomada al empezar a verificar la identidad (-1: todavía no empezó). */
   epoch: number;
+  /** Sesión que se suspendió para verificar esta (cambio A→B): "Desconectar" bloquea las dos. */
+  replaces: string | null;
 }
 
 /** Vinculaciones registradas y todavía no terminadas. */
@@ -39,7 +41,7 @@ const linking = new Set<LinkIntent>();
  * cierre la ve siempre, aunque llegue antes de que empiece la verificación.
  */
 export function registerLink(sessionId: string, token: string): LinkIntent {
-  const link: LinkIntent = { sessionId, token, cancelled: false, epoch: -1 };
+  const link: LinkIntent = { sessionId, token, cancelled: false, epoch: -1, replaces: null };
   linking.add(link);
   return link;
 }
@@ -94,7 +96,10 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
     }
     if (reason === 'disconnect') {
       // La sesión guardada y todas las que se estaban vinculando (p. ej. un cambio de cuenta A→B).
-      await blockSessions([currentMatches ? current.sessionId : null, ...pending.map((l) => l.sessionId)]);
+      await blockSessions([
+        currentMatches ? current.sessionId : null,
+        ...pending.flatMap((l) => [l.sessionId, l.replaces]),
+      ]);
       await clearCrunchyrollAuth();
     }
     return true;

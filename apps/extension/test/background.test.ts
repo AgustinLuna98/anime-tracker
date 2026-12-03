@@ -336,3 +336,52 @@ describe('Tercera ronda · A3', () => {
     expect(await storage.isSessionBlocked('sess_viejo00')).toBe(true);
   });
 });
+
+describe('Cuarta ronda · A3: cambio de cuenta A→B', () => {
+  const tracker = () => vi.importActual<typeof import('../lib/tracker.ts')>('../lib/tracker.ts');
+  const watch = async () => (await tracker()).handleWatched({ source: 'netflix', videoId: '9', show: 'Frieren', season: 1, episode: 3 });
+
+  it('suspende A apenas llega B; si B falla sigue suspendido; el reintento de B la reanuda', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    expect((await storage.getAuth())?.token).toBe('tok-1');
+
+    // 1. Verificación lenta de B: A queda suspendida y cancelada antes de consultar AniList.
+    let fail!: (e: Error) => void;
+    api.fetchViewer.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const slow = handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalledTimes(2));
+    expect(api.abortAniListRequests).toHaveBeenCalledWith('tok-1');
+    expect(await storage.getAuth()).toBeNull();
+    expect(await watch()).toMatchObject({ ok: false }); // no se marca nada en A en el medio
+
+    // 2. La verificación de B falla: no se vuelve a A ni se usa B.
+    fail(new Error('AniList no respondió'));
+    await expect(slow).rejects.toThrow('AniList no respondió');
+    expect(await storage.getAuth()).toBeNull();
+    expect(await watch()).toMatchObject({ ok: false });
+
+    // 3. Reintento de B (la pestaña vuelve a sincronizar): ahora sí, solo B.
+    expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).toEqual({ ok: true });
+    expect(await storage.getAuth()).toMatchObject({ token: 'tok-2', sessionId: 'sess_bbbbbbbb', viewer: { id: 2 } });
+  });
+
+  it('A no se reactiva sola después de una verificación fallida de B', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    api.fetchViewer.mockRejectedValueOnce(new Error('falla temporal'));
+    await expect(handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).rejects.toThrow();
+    // Lo único que la vuelve a conectar es un ingreso válido (acá, la misma A si la app la vuelve a activar).
+    expect(await storage.getAuth()).toBeNull();
+  });
+
+  it('"Desconectar" mientras se verifica B bloquea A y B aunque A ya esté suspendida', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    let release!: () => void;
+    api.fetchViewer.mockImplementationOnce(() => new Promise((r) => (release = () => r(viewer(2)))));
+    const linking = handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx);
+    await vi.waitFor(async () => expect(await storage.getAuth()).toBeNull()); // A ya suspendida
+    await handleMessage({ type: 'disconnect' }, sender.popup, ctx);
+    release();
+    expect(await linking).toMatchObject({ ok: false });
+    expect((await storage.getBlockedSessions()).sort()).toEqual(['sess_aaaaaaaa', 'sess_bbbbbbbb']);
+  });
+});

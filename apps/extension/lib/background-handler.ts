@@ -199,6 +199,20 @@ async function linkAppSession(
     if (current?.token === m.token && current.sessionId === m.sessionId) return { ok: true };
     if (mine.cancelled) return { ok: false, stale: true };
     startVerify(mine);
+    if (current) {
+      // Revisión final A3: la app cambió de sesión (otra cuenta, o un token nuevo). Antes de
+      // consultar AniList se suspende el marcado: se borra la credencial anterior y se cancela
+      // todo lo pendiente con ella. Si la verificación tarda o falla, sigue suspendido; nunca
+      // se vuelve a la cuenta anterior. Se reanuda solo cuando la nueva queda verificada.
+      await withLock(SESSION_LOCK, async () => {
+        const now = await getAuth();
+        if (now && (now.token !== m.token || now.sessionId !== m.sessionId)) {
+          mine.replaces = now.sessionId;
+          await setAuth(undefined);
+          abortAniListRequests(now.token);
+        }
+      });
+    }
     const viewer = await fetchViewer(m.token);
     // Segunda revisión A3: solo guarda si nadie cerró sesión ni empezó otra vinculación mientras tanto.
     return await withLock(SESSION_LOCK, async () => {
