@@ -111,7 +111,21 @@ export function isCrunchyrollWatched(item: CrunchyrollHistoryItem, info: Crunchy
   return false;
 }
 
-/** Acepta la respuesta entera de la API (v1 o v2) o directamente la lista. */
+/**
+ * Una página del historial, o null si el formato no es ninguno de los conocidos
+ * (revisión M7: un cuerpo raro no es lo mismo que un historial vacío).
+ */
+export function parseHistoryPage(body: unknown): CrunchyrollHistoryItem[] | null {
+  if (Array.isArray(body)) return body as CrunchyrollHistoryItem[];
+  if (body && typeof body === 'object') {
+    const b = body as { data?: unknown; items?: unknown };
+    if (Array.isArray(b.data)) return b.data as CrunchyrollHistoryItem[];
+    if (Array.isArray(b.items)) return b.items as CrunchyrollHistoryItem[];
+  }
+  return null;
+}
+
+/** Acepta la respuesta entera de la API (v1 o v2) o directamente la lista ([] si no se entiende). */
 export function extractHistoryItems(body: unknown): CrunchyrollHistoryItem[] {
   if (Array.isArray(body)) return body as CrunchyrollHistoryItem[];
   if (body && typeof body === 'object') {

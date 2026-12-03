@@ -1,5 +1,7 @@
 import type { ListProgress, SaveEntryInput } from './anilist/api.ts';
 import type { Media, MediaListStatus } from './anilist/types.ts';
+import { AniListError, isAniListAbort } from './anilist/client.ts';
+import { CSV_LIMITS, CsvError } from './csv.ts';
 import { AUTO_SELECT_SCORE, MIN_MATCH_SCORE, rankCandidates } from './matching.ts';
 import type { WatchGroup } from './watch.ts';
 
@@ -49,11 +51,29 @@ export async function findSeason(
   return { media: current, exact: true };
 }
 
+export interface BuildImportOptions {
+  /** Para cancelar la búsqueda (p. ej. "Cancelar" o cerrar sesión). */
+  signal?: AbortSignal;
+  /** Máximo de títulos a buscar (por defecto `CSV_LIMITS.maxGroups`). */
+  maxGroups?: number;
+}
+
+/**
+ * Busca cada serie en AniList. Lanza `CsvError('too-many-titles')` si son demasiadas
+ * (avisar antes cuántos títulos se van a consultar: `groups.length`) y
+ * `AniListError` con code 'aborted' si se cancela.
+ */
 export async function buildImportCandidates(
   groups: WatchGroup[],
   deps: ImportDeps,
   onProgress?: (done: number, total: number) => void,
+  options: BuildImportOptions = {},
 ): Promise<ImportCandidate[]> {
+  const maxGroups = options.maxGroups ?? CSV_LIMITS.maxGroups;
+  if (groups.length > maxGroups) throw new CsvError('too-many-titles', { ...CSV_LIMITS, maxGroups });
+  const checkCancel = () => {
+    if (options.signal?.aborted) throw new AniListError('Se canceló la búsqueda.', 0, 'aborted');
+  };
   const searchCache = new Map<string, Promise<Media[]>>();
   const mediaCache = new Map<number, Promise<Media>>();
   const search = (q: string) => {
@@ -77,6 +97,7 @@ export async function buildImportCandidates(
   const result: ImportCandidate[] = [];
   let done = 0;
   for (const group of groups) {
+    checkCancel();
     const isMovie = group.season === null;
     const base = {
       key: group.key,
@@ -113,6 +134,9 @@ export async function buildImportCandidates(
         selected: media !== null && score >= AUTO_SELECT_SCORE,
       });
     } catch (err) {
+      // Cancelado o sesión inválida: no tiene sentido seguir buscando.
+      if (isAniListAbort(err) || (err instanceof AniListError && err.code === 'auth')) throw err;
+      checkCancel();
       // No lo damos por "no es anime": lo marcamos para reintentar.
       searchCache.delete(group.show);
       result.push({
