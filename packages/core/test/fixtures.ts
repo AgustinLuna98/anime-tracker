@@ -1,7 +1,10 @@
 import type { Media, MediaListStatus, ProfileEntry, RecMedia } from '../src/index.ts';
 
 let nextId = 1;
-export function makeMedia(overrides: Partial<Media> & { romaji?: string; english?: string } = {}): Media {
+/** Lo que acepta `makeMedia`: campos de Media más atajos para el título. */
+export type MediaOverrides = Partial<Media> & { romaji?: string; english?: string };
+
+export function makeMedia(overrides: MediaOverrides = {}): Media {
   const { romaji, english, ...rest } = overrides;
   return {
     id: nextId++,
