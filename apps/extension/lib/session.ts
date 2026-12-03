@@ -68,19 +68,22 @@ export function resetSessionForTests(): void {
  * ese id de sesión hasta un login nuevo.
  */
 export function endSession(reason: EndReason, match: { token?: string; sessionId?: string | null } = {}): Promise<boolean> {
+  // Foto SINCRÓNICA de las vinculaciones registradas hasta este momento: el cierre afecta a
+  // las que llegaron antes que él, no a un ingreso posterior (p. ej. otra pestaña que inicia
+  // sesión justo después de que una pestaña sin sesión avisó el cierre al cargar).
+  const before = [...linking];
   return withLock(SESSION_LOCK, async () => {
     const current = await getAuth();
     const matches = (s: { token: string; sessionId: string | null }) =>
       (match.token === undefined || s.token === match.token) &&
       (!match.sessionId || !s.sessionId || s.sessionId === match.sessionId);
     const currentMatches = current !== null && matches(current);
-    const pending = [...linking].filter(matches);
+    const pending = before.filter(matches);
 
     if (!currentMatches && pending.length === 0) {
       if (reason === 'disconnect') await clearCrunchyrollAuth();
       return false;
     }
-    epoch++; // ninguna verificación en curso puede guardar
     for (const link of pending) {
       link.cancelled = true; // ni siquiera las que todavía no empezaron a verificar
       abortAniListRequests(link.token);

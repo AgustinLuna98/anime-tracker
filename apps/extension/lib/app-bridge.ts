@@ -1,4 +1,5 @@
 import {
+  APP_REMEMBERED_SESSION_KEY,
   APP_SESSION_ID_KEY,
   APP_TOKEN_KEY,
   BRIDGE_FROM_EXT,
@@ -21,10 +22,12 @@ import type { BackgroundMessage } from './messages.ts';
  * que confirmes en un aviso de la extensión.
  *
  * Revisión A3 (protocolo acordado con la web):
- * - La app guarda en sessionStorage su sesión { token, expiresAt, sessionId } y en
- *   localStorage el id de la sesión activa. El puente solo conecta la extensión si
- *   coinciden (y el token es válido): al cargar, al recibir ping/session-linked y al
- *   volver el foco.
+ * - La app guarda su sesión { token, expiresAt, sessionId } en sessionStorage (solo esta
+ *   pestaña) o, con "Recordarme en este dispositivo", en localStorage bajo
+ *   APP_REMEMBERED_SESSION_KEY; y en localStorage el id de la sesión activa. El puente
+ *   solo conecta la extensión con la sesión cuyo id coincide con el activo (y es válida):
+ *   al cargar, al recibir ping/session-linked, al volver el foco y cuando otra pestaña
+ *   cambia el token recordado o el id activo.
  * - Al cerrar sesión la app avisa `session-logout`; si se cierra en otra pestaña,
  *   desaparece el id activo (evento storage). En los dos casos la extensión borra su
  *   copia y cancela lo pendiente. Sin id activo, al volver el foco, también.
@@ -91,14 +94,23 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
   };
 
   /** La sesión de esta pestaña, solo si es la activa y es válida. */
-  const readSession = (): AppStoredSession | null => {
+  const readStored = (storage: () => Storage, key: string): AppStoredSession | null => {
     try {
-      const active = activeSessionId();
-      const session = parseAppSession(win.sessionStorage.getItem(APP_TOKEN_KEY));
-      return session && active && session.sessionId === active ? session : null;
+      return parseAppSession(storage().getItem(key));
     } catch {
       return null;
     }
+  };
+
+  /** La sesión de esta pestaña o la recordada en el dispositivo, solo si es la activa y es válida. */
+  const readSession = (): AppStoredSession | null => {
+    const active = activeSessionId();
+    if (!active) return null;
+    const candidates = [
+      readStored(() => win.sessionStorage, APP_TOKEN_KEY),
+      readStored(() => win.localStorage, APP_REMEMBERED_SESSION_KEY),
+    ];
+    return candidates.find((s) => s?.sessionId === active) ?? null;
   };
 
   const logout = (sessionId: string | null) => safeSend({ type: 'app-logout', sessionId });
@@ -115,8 +127,11 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
 
   const onFocus = () => sync();
   const onStorage = (e: StorageEvent) => {
-    if (e.key === APP_SESSION_ID_KEY && !e.newValue) void logout(e.oldValue);
-    if (e.key === null) void logout(null); // localStorage.clear()
+    if (e.key === null) return void logout(null); // localStorage.clear()
+    if (e.key === APP_SESSION_ID_KEY && !e.newValue) return void logout(e.oldValue);
+    // Otra pestaña inició sesión o renovó el token recordado: se sincroniza. Si esa sesión
+    // fue desconectada desde el popup, el proceso de fondo la rechaza (no se reactiva).
+    if (e.key === APP_SESSION_ID_KEY || e.key === APP_REMEMBERED_SESSION_KEY) sync();
   };
 
   const onMessage = async (event: MessageEvent) => {
