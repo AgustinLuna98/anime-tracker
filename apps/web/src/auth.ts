@@ -107,15 +107,14 @@ export function getSession(): AppStoredSession | null {
       if (!raw) continue;
       let stored;
       try { stored = JSON.parse(raw); } catch { storage.removeItem(key); continue; }
-      if (!active || stored?.sessionId !== active) {
-        // Otra pestaña puede estar guardando la sesión compartida antes de activar su id.
-        if (storage === sessionStorage) storage.removeItem(key);
-        continue;
-      }
       const session = parseAppSession(stored);
-      if (session) return session;
-      logout(active);
-      return null;
+      if (session && session.sessionId === active) return session;
+      if (!session && active && stored?.sessionId === active) {
+        logout(active);
+        return null;
+      }
+      // Una credencial compartida válida puede estar esperando a que otra pestaña active su id.
+      if (!session || storage === sessionStorage) storage.removeItem(key);
     }
     return null;
   } catch {

@@ -144,3 +144,11 @@ it('si falla la escritura del identificador conserva la sesión recordada anteri
     expect(getSession()).toEqual(original);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('retira una credencial persistente vencida aunque el navegador ya no conserve el id activo', () => {
+  localStorage.setItem(REMEMBERED_KEY, JSON.stringify({
+    token: 'ficticio', sessionId: 'sesion-expirada', expiresAt: Date.now() - 1000,
+  }));
+  expect(getSession()).toBeNull();
+  expect(localStorage.getItem(REMEMBERED_KEY)).toBeNull();
+});
