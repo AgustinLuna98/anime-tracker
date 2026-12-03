@@ -155,21 +155,21 @@ function parseState(raw: string | null): RateState {
  * con `events` (window) cada pestaña se entera de las pausas que piden las demás.
  */
 export function createStorageRateState(
-  storage: StorageLike,
+  store: StorageLike,
   opts: { key?: string; locks?: LocksLike | null; events?: EventsLike | null } = {},
 ): SharedRateState {
   const key = opts.key ?? 'anime-tracker.anilist-rate';
   const local = createMemoryRateState();
   const read = () => {
     try {
-      return parseState(storage.getItem(key));
+      return parseState(store.getItem(key));
     } catch {
       return emptyState();
     }
   };
   const write = (s: RateState) => {
     try {
-      storage.setItem(key, JSON.stringify(s));
+      store.setItem(key, JSON.stringify(s));
     } catch {
       /* sin almacenamiento: queda solo para esta pestaña */
     }
