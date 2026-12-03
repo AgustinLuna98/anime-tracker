@@ -54,6 +54,30 @@ it('permite reintentar un 429 y refleja el cierre desde otra pestaña', async ()
   expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
 });
 
+it('muestra la pausa de cuota mientras el perfil sigue pendiente y el token vence en la pestaña abierta', async () => {
+  vi.useFakeTimers();
+  try {
+    session();
+    let notify!: (pause: core.RateLimitPause | null) => void;
+    vi.spyOn(core, 'onRateLimitPause').mockImplementation(listener => {
+      notify = listener;
+      return () => {};
+    });
+    vi.mocked(core.fetchViewer).mockImplementationOnce(() => new Promise(() => {}));
+    await render();
+    expect(host.textContent).toContain('Conectando');
+    act(() => notify({ reason: 'rate-limit', until: Date.now() + 60_000 }));
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('limitó las consultas');
+    expect(host.textContent).toContain('Reintentar');
+    await act(async () => vi.advanceTimersByTimeAsync(50_001));
+    expect(host.textContent).toContain('Anime Tracker');
+    expect(sessionStorage.getItem('anime-tracker.token')).toBeNull();
+    expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('explica por qué un Client ID inválido no se guarda', async () => {
   await render();
   const input = host.querySelector('input')!;
