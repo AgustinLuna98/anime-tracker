@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { getClientId, loginUrl, redirectUrl, setClientId } from '../auth.ts';
 
-export default function Login() {
+export default function Login({ initialError }: { initialError?: string | null }) {
   const [clientId, setId] = useState(() => getClientId());
   const [draft, setDraft] = useState('');
+  const [error, setError] = useState(initialError);
 
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">
@@ -16,12 +17,15 @@ export default function Login() {
 
         {clientId ? (
           <>
-            <a
-              href={loginUrl(clientId)}
-              className="bg-accent-gradient mt-6 block rounded-xl px-4 py-3 text-center font-medium text-white"
+            <button
+              onClick={() => {
+                try { location.assign(loginUrl(clientId)); }
+                catch { setError(/^\d+$/.test(clientId) ? 'Habilitá el almacenamiento de la pestaña para iniciar sesión.' : 'El Client ID debe contener solo números.'); }
+              }}
+              className="bg-accent-gradient mt-6 block w-full rounded-xl px-4 py-3 text-center font-medium text-white"
             >
               Entrar con AniList
-            </a>
+            </button>
             {!import.meta.env.VITE_ANILIST_CLIENT_ID && (
               <button
                 className="mt-3 w-full text-sm text-muted hover:text-white"
@@ -56,8 +60,10 @@ export default function Login() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const id = draft.trim();
-                if (!/^\d+$/.test(id)) return;
-                setClientId(id);
+                if (!/^\d+$/.test(id)) return setError('El Client ID debe contener solo números.');
+                try { setClientId(id); }
+                catch { return setError('Habilitá el almacenamiento para guardar el Client ID.'); }
+                setError(null);
                 setId(id);
               }}
             >
@@ -65,6 +71,7 @@ export default function Login() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 inputMode="numeric"
+                aria-label="Client ID de AniList"
                 placeholder="Client ID, ej. 12345"
                 className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-white outline-none focus:border-accent"
               />
@@ -72,6 +79,7 @@ export default function Login() {
             </form>
           </div>
         )}
+        {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
       </div>
     </div>
   );

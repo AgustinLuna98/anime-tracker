@@ -1,7 +1,7 @@
-import { AniListError, fetchViewer } from '@anime-tracker/core';
+import { abortAniListRequests, AniListError, fetchViewer, onRateLimitPause, type RateLimitPause } from '@anime-tracker/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
-import { getToken, logout } from './auth.ts';
+import { useCallback, useEffect, useState } from 'react';
+import { getSession, logout, SESSION_ID_KEY } from './auth.ts';
 import Completed from './components/Completed.tsx';
 import Header, { type Tab } from './components/Header.tsx';
 import Import from './components/Import.tsx';
@@ -22,22 +22,53 @@ function readTab(): Tab {
   return 'watching';
 }
 
-export default function App() {
-  const [token, setToken] = useState(() => getToken());
+export default function App({ loginError }: { loginError?: string | null }) {
+  const [session, setSession] = useState(getSession);
   const queryClient = useQueryClient();
 
-  const handleLogout = () => {
-    logout();
+  const clearView = useCallback(() => {
+    if (session) abortAniListRequests(session.token);
     queryClient.clear();
-    setToken(null);
-  };
+    setSession(null);
+  }, [queryClient, session]);
 
-  if (!token) return <Login />;
-  return <Signed token={token} onLogout={handleLogout} />;
+  const handleLogout = useCallback(() => {
+    logout();
+    clearView();
+  }, [clearView]);
+
+  useEffect(() => {
+    if (!session) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const current = getSession();
+      if (current?.sessionId !== session.sessionId) return clearView();
+      timer = setTimeout(check, Math.min(current.expiresAt - Date.now(), 2_147_483_647));
+    };
+    const storage = (event: StorageEvent) => {
+      if (event.key === SESSION_ID_KEY || event.key === null) check();
+    };
+    check();
+    window.addEventListener('storage', storage);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [session, clearView]);
+
+  if (!session) return <Login initialError={loginError} />;
+  return <Signed key={session.sessionId} token={session.token} onLogout={handleLogout} />;
 }
 
 function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>(readTab);
+  const [pause, setPause] = useState<RateLimitPause | null>(null);
+  useEffect(() => onRateLimitPause(setPause), []);
   const viewer = useQuery({ queryKey: ['viewer'], queryFn: () => fetchViewer(token), staleTime: Infinity });
 
   useEffect(() => {
@@ -50,14 +81,17 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   useEffect(() => {
     // Token vencido o revocado: volvemos al login.
-    if (viewer.error instanceof AniListError && (viewer.error.status === 400 || viewer.error.status === 401)) onLogout();
+    if (viewer.error instanceof AniListError && viewer.error.status === 401) onLogout();
   }, [viewer.error, onLogout]);
 
-  if (viewer.isPending) return <FullScreen>Conectando con AniList…</FullScreen>;
-  if (viewer.isError)
+  const waiting = viewer.isPending && (viewer.fetchStatus === 'paused' || !navigator.onLine || pause !== null);
+  if (viewer.isError || waiting)
     return (
       <FullScreen>
-        <p>No se pudo conectar con AniList: {viewer.error.message}</p>
+        <p role="alert">{!navigator.onLine || viewer.fetchStatus === 'paused' || pause?.reason === 'network' ? 'Sin conexión con AniList.'
+          : pause?.reason === 'rate-limit' || (viewer.error instanceof AniListError && viewer.error.status === 429)
+            ? 'AniList limitó las consultas. Reintentá cuando termine la pausa.'
+            : viewer.error?.message ?? 'No se pudo conectar con AniList.'}</p>
         <div className="mt-4 flex gap-3">
           <button className="rounded-lg bg-surface-2 px-4 py-2" onClick={() => viewer.refetch()}>
             Reintentar
@@ -69,6 +103,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
       </FullScreen>
     );
 
+  if (viewer.isPending) return <FullScreen>Conectando con AniList…</FullScreen>;
   return (
     <SessionContext.Provider value={{ token, viewer: viewer.data }}>
       <Header tab={tab} onTab={setTab} onLogout={onLogout} />
