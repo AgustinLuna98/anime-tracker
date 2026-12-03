@@ -1,6 +1,7 @@
 import { canMarkWatched, displayTitle, dubLabel, genreLabel, type DubBadge, type ProgressUpdate, type RecItem } from '@anime-tracker/core';
 import { useState } from 'react';
 import { crunchyrollLink } from '../recommendations.ts';
+import { providerLink } from '../providerLink.ts';
 import ProgressEditor from './ProgressEditor.tsx';
 
 const BADGE_STYLE: Record<Exclude<DubBadge, null>, string> = {
@@ -75,7 +76,7 @@ export default function RecCard({
   return (
     <article className="flex w-[150px] shrink-0 snap-start flex-col sm:w-[180px]">
       <a
-        href={media.siteUrl ?? undefined}
+        href={providerLink(media.siteUrl, 'AniList')?.href}
         target="_blank"
         rel="noreferrer"
         className="relative block aspect-[2/3] overflow-hidden rounded-xl bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
@@ -161,11 +162,11 @@ export default function RecCard({
           </button>
         )}
         {markError && <p className="text-[11px] leading-snug text-red-300">No se pudo guardar: {markError}</p>}
-        {crunchyroll && (
+        <div className="min-h-5 text-center text-xs leading-4">{crunchyroll && (
           <a href={crunchyroll} target="_blank" rel="noreferrer" className="text-center text-xs text-muted underline-offset-2 hover:text-white hover:underline">
             Ver en Crunchyroll
           </a>
-        )}
+        )}</div>
       </div>
     </article>
   );
