@@ -3,6 +3,7 @@ import {
   BRIDGE_LIMITS,
   fetchViewer,
   groupCrunchyrollHistory,
+  isAniListAbort,
   isSessionId,
   parseAppSession,
   type CrunchyrollHistoryResult,
@@ -13,8 +14,18 @@ import { isAppUrl } from './config.ts';
 import { CrunchyrollError, fetchCrunchyrollHistory } from './crunchyroll-api.ts';
 import { resolveDubInfo } from './crunchyroll-catalog.ts';
 import type { AnimeChoice, BackgroundMessage, SearchResult, Status, WatchedPayload } from './messages.ts';
-import { endSession, onAniListError } from './session.ts';
-import { clearMappings, getAuth, getBlockedSession, getEvents, getUnmatched, setAuth, setBlockedSession } from './storage.ts';
+import { beginLink, endSession, finishLink, isCurrentLink, onAniListError, SESSION_LOCK } from './session.ts';
+import {
+  clearMappings,
+  getAuth,
+  getBlockedSession,
+  getEvents,
+  getUnmatched,
+  getUnmatchedByKey,
+  setAuth,
+  setBlockedSession,
+  withLock,
+} from './storage.ts';
 import { dismissUnmatched, handleWatched, pickAnime, searchChoices } from './tracker.ts';
 
 /*
@@ -174,23 +185,53 @@ export function parseBackgroundMessage(raw: unknown, from: SenderKind): Backgrou
 // ---------------------------------------------------------------- operaciones
 
 /** La app abrió o renovó su sesión: se conecta la extensión, salvo una desconexión voluntaria. */
-async function linkAppSession(m: Extract<BackgroundMessage, { type: 'app-session' }>): Promise<{ ok: boolean; blocked?: boolean }> {
+async function linkAppSession(
+  m: Extract<BackgroundMessage, { type: 'app-session' }>,
+): Promise<{ ok: boolean; blocked?: boolean; stale?: boolean }> {
   if ((await getBlockedSession()) === m.sessionId) return { ok: false, blocked: true };
   const current = await getAuth();
   if (current?.token === m.token && current.sessionId === m.sessionId) return { ok: true };
-  const viewer = await fetchViewer(m.token);
-  // Cambio de cuenta o de token: lo pendiente con el anterior se cancela.
-  if (current && current.token !== m.token) abortAniListRequests(current.token);
-  await setAuth({
-    token: m.token,
-    expiresAt: m.expiresAt,
-    viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar?.medium ?? null },
-    sessionId: m.sessionId,
-  });
-  // Iniciaste sesión de nuevo: queda sin efecto la desconexión anterior.
-  await setBlockedSession(null);
-  return { ok: true };
+  const mine = beginLink(m.sessionId, m.token);
+  try {
+    const viewer = await fetchViewer(m.token);
+    // Segunda revisión A3: solo guarda si nadie cerró sesión ni empezó otra vinculación mientras tanto.
+    return await withLock(SESSION_LOCK, async () => {
+      if (!isCurrentLink(mine)) return { ok: false, stale: true };
+      if ((await getBlockedSession()) === m.sessionId) return { ok: false, blocked: true };
+      const now = await getAuth();
+      // Cambio de cuenta o de token: lo pendiente con el anterior se cancela.
+      if (now && now.token !== m.token) abortAniListRequests(now.token);
+      await setAuth({
+        token: m.token,
+        expiresAt: m.expiresAt,
+        viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar?.medium ?? null },
+        sessionId: m.sessionId,
+      });
+      // Iniciaste sesión de nuevo: queda sin efecto la desconexión anterior.
+      await setBlockedSession(null);
+      return { ok: true };
+    });
+  } catch (err) {
+    if (isAniListAbort(err)) return { ok: false, stale: true };
+    throw err;
+  } finally {
+    finishLink(mine);
+  }
 }
+
+/**
+ * Segunda revisión M2: elegir o descartar una coincidencia exige un pendiente de la
+ * cuenta conectada y, desde Crunchyroll o Netflix, de esa misma plataforma.
+ */
+async function pendingAllowed(key: string, from: SenderKind): Promise<boolean> {
+  const auth = await getAuth();
+  if (!auth) return false;
+  const pending = await getUnmatchedByKey(auth.viewer.id, key);
+  if (!pending) return false;
+  return from === 'popup' || pending.source === from;
+}
+
+const NOT_PENDING = { ok: false, message: 'Esta serie ya no está pendiente.', error: 'Esta serie ya no está pendiente.' } as const;
 
 async function crunchyrollHistory(startPage: number): Promise<CrunchyrollHistoryResult> {
   try {
@@ -217,7 +258,7 @@ async function status(): Promise<Status> {
   return { viewer: auth.viewer, blocked, events: await getEvents(auth.viewer.id), unmatched: await getUnmatched(auth.viewer.id) };
 }
 
-async function handle(message: BackgroundMessage): Promise<unknown> {
+async function handle(message: BackgroundMessage, from: SenderKind): Promise<unknown> {
   switch (message.type) {
     case 'app-session':
       return linkAppSession(message);
@@ -257,8 +298,10 @@ async function handle(message: BackgroundMessage): Promise<unknown> {
         return result;
       }
     case 'pick-anime':
+      if (!(await pendingAllowed(message.key, from))) return NOT_PENDING;
       return pickAnime(message.key, message.media);
     case 'dismiss-unmatched':
+      if (!(await pendingAllowed(message.key, from))) return NOT_PENDING;
       await dismissUnmatched(message.key);
       return { ok: true };
   }
@@ -272,5 +315,5 @@ export async function handleMessage(raw: unknown, sender: SenderInfo, ctx: { run
   if (!from) return REJECTED;
   const message = parseBackgroundMessage(raw, from);
   if (!message) return REJECTED;
-  return handle(message);
+  return handle(message, from);
 }

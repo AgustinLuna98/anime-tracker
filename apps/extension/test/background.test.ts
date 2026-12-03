@@ -193,3 +193,93 @@ describe('M7 · historial de Crunchyroll', () => {
     });
   });
 });
+
+describe('Segunda ronda · A3: cierre durante la vinculación', () => {
+  /** fetchViewer que queda esperando hasta que el test lo libere. */
+  function deferredViewer() {
+    const pending: { token: string; resolve: () => void }[] = [];
+    api.fetchViewer.mockImplementation(
+      (token: string) =>
+        new Promise((resolve) => {
+          pending.push({ token, resolve: () => resolve(viewer(token === 'tok-2' ? 2 : 1)) });
+        }),
+    );
+    return (token: string) => pending.find((p) => p.token === token)!.resolve();
+  }
+
+  it('un cierre que llega mientras se verifica la identidad invalida la vinculación', async () => {
+    const release = deferredViewer();
+    const linking = handleMessage(appSession(), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalled());
+    await handleMessage({ type: 'app-logout', sessionId: 'sess_aaaaaaaa' }, sender.app, ctx);
+    release('tok-1'); // la respuesta tardía de AniList
+    expect(await linking).toMatchObject({ ok: false, stale: true });
+    expect(await storage.getAuth()).toBeNull();
+    expect(api.abortAniListRequests).toHaveBeenCalledWith('tok-1');
+  });
+
+  it('"Desconectar" durante la primera vinculación la invalida y bloquea esa sesión', async () => {
+    const release = deferredViewer();
+    const linking = handleMessage(appSession(), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalled());
+    await handleMessage({ type: 'disconnect' }, sender.popup, ctx);
+    release('tok-1');
+    expect(await linking).toMatchObject({ ok: false });
+    expect(await storage.getAuth()).toBeNull();
+    expect(await storage.getBlockedSession()).toBe('sess_aaaaaaaa');
+  });
+
+  it('la respuesta de la cuenta anterior, después de vincular la nueva, no la pisa', async () => {
+    const release = deferredViewer();
+    const first = handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    const second = handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalledTimes(2));
+    release('tok-2');
+    expect(await second).toEqual({ ok: true });
+    release('tok-1');
+    expect(await first).toMatchObject({ ok: false, stale: true });
+    expect(await storage.getAuth()).toMatchObject({ token: 'tok-2', sessionId: 'sess_bbbbbbbb', viewer: { id: 2 } });
+  });
+
+  it('un cierre de otra sesión no cancela la vinculación en curso', async () => {
+    const release = deferredViewer();
+    const linking = handleMessage(appSession(), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalled());
+    await handleMessage({ type: 'app-logout', sessionId: 'sess_zzzzzzzz' }, sender.app, ctx);
+    release('tok-1');
+    expect(await linking).toEqual({ ok: true });
+  });
+});
+
+describe('Segunda ronda · M2: elegir o descartar exige un pendiente de la cuenta y la plataforma', () => {
+  const choice = { id: 7, title: 'X', subtitle: null, format: 'TV', year: 2024, episodes: 12, cover: null, siteUrl: null };
+
+  beforeEach(async () => {
+    await handleMessage(appSession(), sender.app, ctx);
+    await storage.putUnmatched(1, { key: 'cr:S|1', source: 'crunchyroll', show: 'Serie', season: 1, maxEpisode: null, doneKeys: [], at: 1 });
+  });
+
+  it('Netflix no puede elegir ni descartar un pendiente de Crunchyroll', async () => {
+    expect(await handleMessage({ type: 'pick-anime', key: 'cr:S|1', media: choice }, sender.netflix, ctx)).toMatchObject({ ok: false });
+    expect(await handleMessage({ type: 'dismiss-unmatched', key: 'cr:S|1' }, sender.netflix, ctx)).toMatchObject({ ok: false });
+    expect(await storage.getUnmatched(1)).toHaveLength(1);
+    expect(await storage.getMapping(1, 'cr:S|1')).toBeNull();
+  });
+
+  it('sin pendiente no se guarda ninguna exclusión', async () => {
+    expect(await handleMessage({ type: 'dismiss-unmatched', key: 'netflix:otra|1' }, sender.netflix, ctx)).toMatchObject({ ok: false });
+    expect(await storage.getMapping(1, 'netflix:otra|1')).toBeNull();
+  });
+
+  it('Crunchyroll y el popup sí pueden, sobre un pendiente de esa cuenta', async () => {
+    expect(await handleMessage({ type: 'pick-anime', key: 'cr:S|1', media: choice }, sender.crunchyroll, ctx)).toMatchObject({ ok: true });
+    await storage.putUnmatched(1, { key: 'cr:T|1', source: 'crunchyroll', show: 'Otra', season: 1, maxEpisode: null, doneKeys: [], at: 2 });
+    expect(await handleMessage({ type: 'dismiss-unmatched', key: 'cr:T|1' }, sender.popup, ctx)).toEqual({ ok: true });
+    expect(await storage.getMapping(1, 'cr:T|1')).toMatchObject({ dismissed: true });
+  });
+
+  it('el pendiente de otra cuenta no cuenta', async () => {
+    await handleMessage(appSession('sess_dddddddd', 'tok-2'), sender.app, ctx);
+    expect(await handleMessage({ type: 'pick-anime', key: 'cr:S|1', media: choice }, sender.popup, ctx)).toMatchObject({ ok: false });
+  });
+});

@@ -347,7 +347,8 @@ export async function dismissUnmatched(key: string): Promise<void> {
   const viewerId = auth.viewer.id;
   await withLock(`viewer:${viewerId}`, async () => {
     const pending = await getUnmatchedByKey(viewerId, key);
-    await setMapping(viewerId, key, { mediaId: NOT_ANIME, title: pending?.show ?? '', episodes: null, siteUrl: null, cover: null, dismissed: true });
+    if (!pending) return; // sin pendiente no se guarda ninguna exclusión
+    await setMapping(viewerId, key, { mediaId: NOT_ANIME, title: pending.show, episodes: null, siteUrl: null, cover: null, dismissed: true });
     await removeUnmatched(viewerId, key);
   });
 }
