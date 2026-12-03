@@ -94,9 +94,11 @@ export default function App() {
 
       {!status.viewer ? (
         <div className="card">
-          <b>Falta conectar AniList</b>
+          <b>{status.blocked ? 'Extensión desconectada' : 'Falta conectar AniList'}</b>
           <p className="muted small">
-            Abrí tu app con la sesión iniciada y la extensión se conecta sola. Después volvé a abrir este panel.
+            {status.blocked
+              ? 'No marco episodios. Para volver a conectarla, cerrá sesión en tu app y volvé a iniciarla.'
+              : 'Abrí tu app con la sesión iniciada y la extensión se conecta sola. Después volvé a abrir este panel.'}
           </p>
           <a className="btn primary" href={APP_URL} target="_blank" rel="noreferrer">
             Abrir mi app
