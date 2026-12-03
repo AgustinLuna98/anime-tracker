@@ -4,6 +4,7 @@ import { getClientId, loginUrl, redirectUrl, setClientId } from '../auth.ts';
 export default function Login({ initialError }: { initialError?: string | null }) {
   const [clientId, setId] = useState(() => getClientId());
   const [draft, setDraft] = useState('');
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState(initialError);
 
   return (
@@ -17,9 +18,13 @@ export default function Login({ initialError }: { initialError?: string | null }
 
         {clientId ? (
           <>
+            <label className="mt-5 flex cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="h-4 w-4 accent-[#ff5c8a]" />
+              Recordarme en este dispositivo
+            </label>
             <button
               onClick={() => {
-                try { location.assign(loginUrl(clientId)); }
+                try { location.assign(loginUrl(clientId, remember)); }
                 catch { setError(/^\d+$/.test(clientId) ? 'Habilitá el almacenamiento de la pestaña para iniciar sesión.' : 'El Client ID debe contener solo números.'); }
               }}
               className="bg-accent-gradient mt-6 block w-full rounded-xl px-4 py-3 text-center font-medium text-white"

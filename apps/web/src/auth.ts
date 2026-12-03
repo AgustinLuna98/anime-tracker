@@ -1,9 +1,10 @@
-import { APP_TOKEN_KEY as TOKEN_KEY, APP_SESSION_ID_KEY as SESSION_ID_KEY, parseAppSession, type AppStoredSession } from '@anime-tracker/core';
+import { APP_TOKEN_KEY as TOKEN_KEY, APP_SESSION_ID_KEY as SESSION_ID_KEY, APP_REMEMBERED_SESSION_KEY as REMEMBERED_KEY, parseAppSession, type AppStoredSession } from '@anime-tracker/core';
 import { notifyExtension } from './extension.ts';
-export { SESSION_ID_KEY };
+export { SESSION_ID_KEY, REMEMBERED_KEY };
 const CLIENT_ID_KEY = 'anime-tracker.client-id';
 const LOGIN_KEY = 'anime-tracker.oauth';
 const LOGIN_TTL_MS = 10 * 60_000;
+const DEFAULT_TOKEN_SECONDS = 365 * 24 * 60 * 60;
 
 export function redirectUrl(): string {
   return location.origin + import.meta.env.BASE_URL;
@@ -23,10 +24,10 @@ export function setClientId(id: string | null) {
 }
 
 /** El intento se crea al pulsar Entrar y solo se puede usar una vez. */
-export function loginUrl(clientId: string): string {
+export function loginUrl(clientId: string, remember = true): string {
   if (!/^\d+$/.test(clientId)) throw new Error('El Client ID debe contener solo números.');
   const state = crypto.randomUUID();
-  sessionStorage.setItem(LOGIN_KEY, JSON.stringify({ state, startedAt: Date.now() }));
+  sessionStorage.setItem(LOGIN_KEY, JSON.stringify({ state, startedAt: Date.now(), remember }));
   const params = new URLSearchParams({ client_id: clientId, response_type: 'token', state });
   return 'https://anilist.co/api/v2/oauth/authorize?' + params;
 }
@@ -49,19 +50,32 @@ export function consumeTokenFromHash(): string | null {
     }
     if (params.has('error')) return 'AniList no autorizó el ingreso. Podés volver a intentarlo.';
     const token = params.get('access_token');
-    const seconds = params.get('expires_in') ?? '';
+    const seconds = params.get('expires_in') ?? String(DEFAULT_TOKEN_SECONDS);
+    const tokenType = params.get('token_type') ?? 'Bearer';
     const expiresAt = Date.now() + Number(seconds) * 1000;
     if (!token || /\s/.test(token) || params.getAll('access_token').length !== 1
-        || params.getAll('expires_in').length !== 1 || !/^[1-9]\d*$/.test(seconds)
-        || !Number.isSafeInteger(expiresAt) || params.getAll('token_type').length !== 1
-        || params.get('token_type')?.toLowerCase() !== 'bearer') {
+        || params.getAll('expires_in').length > 1 || !/^[1-9]\d*$/.test(seconds)
+        || !Number.isSafeInteger(expiresAt) || params.getAll('token_type').length > 1
+        || tokenType.toLowerCase() !== 'bearer') {
       return 'AniList devolvió una credencial inválida. Volvé a iniciar sesión.';
     }
     const sessionId = crypto.randomUUID();
     const session = parseAppSession({ token, expiresAt, sessionId });
     if (!session) return 'AniList devolvió una credencial inválida. Volvé a iniciar sesión.';
-    sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
-    localStorage.setItem(SESSION_ID_KEY, sessionId);
+    const remember = pending.remember === true;
+    const target = remember ? localStorage : sessionStorage;
+    const key = remember ? REMEMBERED_KEY : TOKEN_KEY;
+    const previous = target.getItem(key);
+    target.setItem(key, JSON.stringify(session));
+    try {
+      localStorage.setItem(SESSION_ID_KEY, sessionId);
+    } catch (err) {
+      if (previous === null) target.removeItem(key);
+      else target.setItem(key, previous);
+      throw err;
+    }
+    if (remember) sessionStorage.removeItem(TOKEN_KEY);
+    else localStorage.removeItem(REMEMBERED_KEY);
     notifyExtension('session-linked', sessionId);
     return null;
   } catch {
@@ -69,38 +83,42 @@ export function consumeTokenFromHash(): string | null {
   }
 }
 
-export function logout() {
+export function logout(expectedSessionId?: string) {
   try {
-    const session = JSON.parse(sessionStorage.getItem(TOKEN_KEY) ?? 'null');
-    if (typeof session?.sessionId === 'string') {
-      if (localStorage.getItem(SESSION_ID_KEY) === session.sessionId) localStorage.removeItem(SESSION_ID_KEY);
-      notifyExtension('session-logout', session.sessionId);
+    const active = localStorage.getItem(SESSION_ID_KEY);
+    if (expectedSessionId && expectedSessionId !== active) return;
+    localStorage.removeItem(REMEMBERED_KEY);
+    localStorage.removeItem(SESSION_ID_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(LOGIN_KEY);
+    if (active) {
+      notifyExtension('session-logout', active);
     }
   } catch {
-    // También se puede cerrar una sesión local dañada.
-  } finally {
-    try {
-      sessionStorage.removeItem(TOKEN_KEY);
-      sessionStorage.removeItem(LOGIN_KEY);
-    } catch { /* El navegador bloqueó el almacenamiento. */ }
+    // El navegador puede bloquear el almacenamiento.
   }
 }
 
 export function getSession(): AppStoredSession | null {
   try {
-    const session = JSON.parse(sessionStorage.getItem(TOKEN_KEY) ?? 'null') as AppStoredSession | null;
-    if (!session) return null;
-    if (typeof session.sessionId !== 'string' || !session.sessionId || session.sessionId !== localStorage.getItem(SESSION_ID_KEY)) {
-      sessionStorage.removeItem(TOKEN_KEY);
+    const active = localStorage.getItem(SESSION_ID_KEY);
+    for (const [storage, key] of [[localStorage, REMEMBERED_KEY], [sessionStorage, TOKEN_KEY]] as const) {
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      let stored;
+      try { stored = JSON.parse(raw); } catch { storage.removeItem(key); continue; }
+      if (!active || stored?.sessionId !== active) {
+        // Otra pestaña puede estar guardando la sesión compartida antes de activar su id.
+        if (storage === sessionStorage) storage.removeItem(key);
+        continue;
+      }
+      const session = parseAppSession(stored);
+      if (session) return session;
+      logout(active);
       return null;
     }
-    if (!parseAppSession(session)) {
-      logout();
-      return null;
-    }
-    return session;
+    return null;
   } catch {
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* Almacenamiento deshabilitado. */ }
     return null;
   }
 }
