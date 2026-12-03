@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { BRIDGE_FROM_EXT, BRIDGE_FROM_APP_V2, BRIDGE_PROTOCOL } from '@anime-tracker/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { subscribeExtension } from './extension.ts';
 import { consumeTokenFromHash, getSession, loginUrl, logout, SESSION_ID_KEY } from './auth.ts';
 
 function begin() {
@@ -9,11 +11,16 @@ function callback(state: string, overrides: Record<string, string> = {}) {
   history.replaceState(null, '', '/anime-tracker/?view=list#' + params);
   return consumeTokenFromHash();
 }
+let unsubscribe: () => void;
 beforeEach(() => {
+  unsubscribe = subscribeExtension(() => {});
+  window.dispatchEvent(new MessageEvent('message', { source: window, origin: location.origin,
+    data: { source: BRIDGE_FROM_EXT, type: 'hello', version: '0.5.0', protocol: BRIDGE_PROTOCOL } }));
   localStorage.clear();
   sessionStorage.clear();
   history.replaceState(null, '', '/anime-tracker/');
 });
+afterEach(() => unsubscribe());
 
 describe('ingreso por pestaña', () => {
   it('verifica el state, retira el fragmento y guarda solo el identificador en el almacenamiento compartido', () => {
@@ -62,10 +69,10 @@ describe('ingreso por pestaña', () => {
     const post = vi.spyOn(window, 'postMessage');
     callback(begin(), { expires_in: '1' });
     const sessionId = getSession()!.sessionId;
-    expect(post).toHaveBeenCalledWith({ source: 'anime-tracker-app', type: 'session-linked', sessionId }, location.origin);
+    expect(post).toHaveBeenCalledWith({ source: BRIDGE_FROM_APP_V2, type: 'session-linked', sessionId }, location.origin);
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1001);
     expect(getSession()).toBeNull();
-    expect(post).toHaveBeenCalledWith({ source: 'anime-tracker-app', type: 'session-logout', sessionId }, location.origin);
+    expect(post).toHaveBeenCalledWith({ source: BRIDGE_FROM_APP_V2, type: 'session-logout', sessionId }, location.origin);
     expect(localStorage.getItem(SESSION_ID_KEY)).toBeNull();
     expect(sessionStorage.getItem('anime-tracker.token')).toBeNull();
   });

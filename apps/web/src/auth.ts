@@ -1,13 +1,9 @@
-import { APP_TOKEN_KEY as TOKEN_KEY, APP_SESSION_ID_KEY as SESSION_ID_KEY, BRIDGE_FROM_APP, parseAppSession,
-  type AppStoredSession, type AppToExtension } from '@anime-tracker/core';
+import { APP_TOKEN_KEY as TOKEN_KEY, APP_SESSION_ID_KEY as SESSION_ID_KEY, parseAppSession, type AppStoredSession } from '@anime-tracker/core';
+import { notifyExtension } from './extension.ts';
 export { SESSION_ID_KEY };
 const CLIENT_ID_KEY = 'anime-tracker.client-id';
 const LOGIN_KEY = 'anime-tracker.oauth';
 const LOGIN_TTL_MS = 10 * 60_000;
-
-function notifyExtension(type: 'session-linked' | 'session-logout', sessionId: string) {
-  window.postMessage({ source: BRIDGE_FROM_APP, type, sessionId } satisfies AppToExtension, location.origin);
-}
 
 export function redirectUrl(): string {
   return location.origin + import.meta.env.BASE_URL;

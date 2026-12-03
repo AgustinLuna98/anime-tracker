@@ -3,12 +3,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, SESSION_ID_KEY } from './auth.ts';
 import Completed from './components/Completed.tsx';
+import ExtensionUpdateNotice from './components/ExtensionUpdateNotice.tsx';
 import Header, { type Tab } from './components/Header.tsx';
 import Import from './components/Import.tsx';
 import Login from './components/Login.tsx';
 import Recommendations from './components/Recommendations.tsx';
 import Watching from './components/Watching.tsx';
 import { SessionContext } from './session.tsx';
+import { useExtension } from './extension.ts';
 
 const TAB_KEY = 'anime-tracker.tab';
 
@@ -23,6 +25,7 @@ function readTab(): Tab {
 }
 
 export default function App({ loginError }: { loginError?: string | null }) {
+  const extension = useExtension();
   const [session, setSession] = useState(getSession);
   const queryClient = useQueryClient();
 
@@ -65,8 +68,10 @@ export default function App({ loginError }: { loginError?: string | null }) {
     };
   }, [session, clearView, handleLogout]);
 
-  if (!session) return <Login initialError={loginError} />;
-  return <Signed key={session.sessionId} token={session.token} onLogout={handleLogout} />;
+  return <>
+    {extension.status === 'outdated' && <ExtensionUpdateNotice />}
+    {session ? <Signed key={session.sessionId} token={session.token} onLogout={handleLogout} /> : <Login initialError={loginError} />}
+  </>;
 }
 
 function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {

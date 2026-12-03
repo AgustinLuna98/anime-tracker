@@ -107,3 +107,14 @@ it('explica por qué un Client ID inválido no se guarda', async () => {
   expect(host.querySelector('[role=alert]')?.textContent).toContain('solo números');
   expect(localStorage.getItem('anime-tracker.client-id')).toBeNull();
 });
+
+it('muestra cómo retirar la extensión anterior incluso después de cerrar sesión', async () => {
+  await render();
+  act(() => window.dispatchEvent(new MessageEvent('message', { source: window, origin: location.origin,
+    data: { source: core.BRIDGE_FROM_EXT, type: 'hello', version: '0.4.0' } })));
+  const notice = host.querySelector('aside')!;
+  expect(notice.querySelector('summary')?.textContent).toBe('Actualizá la extensión');
+  expect(notice.textContent).toContain('Desconectar');
+  expect(notice.textContent).toContain('revocá el acceso');
+  expect(notice.querySelector('a[download]')?.getAttribute('href')).toContain('anime-tracker-extension.zip');
+});

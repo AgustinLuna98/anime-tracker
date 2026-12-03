@@ -393,13 +393,13 @@ function Sources({
         <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
           <h3 className="flex items-center gap-2 font-semibold">
             Crunchyroll
-            {extension.installed && (
+            {extension.status === 'ready' && (
               <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-normal text-emerald-300">
                 Extensión {extension.version}
               </span>
             )}
           </h3>
-          {extension.installed ? (
+          {extension.status === 'ready' ? (
             <>
               <p className="mt-2 text-sm text-muted">
                 La extensión lee tu historial usando la sesión de Crunchyroll de este navegador. Tenés que tener la
@@ -419,7 +419,7 @@ function Sources({
                 , reemplazá la carpeta y tocá ↻ en chrome://extensions.
               </p>
             </>
-          ) : (
+          ) : extension.status === 'outdated' ? <p className="mt-2 text-sm text-muted">Para leer el historial, actualizá la extensión y recargá esta página.</p> : (
             <ExtensionInstall />
           )}
         </section>
