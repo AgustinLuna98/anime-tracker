@@ -1,7 +1,7 @@
 import {
   crunchyrollEpisodeInfo,
   crunchyrollSeasonStart,
-  extractHistoryItems,
+  parseHistoryPage,
   type CrPanel,
   type CrunchyrollEpisodeInfo,
   type CrunchyrollHistoryItem,
@@ -11,9 +11,21 @@ import {
  * Crunchyroll no tiene API pública. En vez de imitar su login, escuchamos los
  * pedidos que hace su propia web (con tu sesión) y reusamos el token que manda.
  * Por eso hace falta tener crunchyroll.com abierto y con sesión iniciada.
+ *
+ * Revisión M4: solo se escuchan las rutas de la API que usamos, solo pedidos
+ * hechos por una pestaña de crunchyroll.com (no los nuestros ni los de otras
+ * extensiones), y el token se descarta al vencer, al desconectar o si
+ * Crunchyroll lo rechaza. Si el navegador no deja ver la cabecera, la función
+ * queda "no disponible" (sin pedir más permisos).
  */
 
-const CR_HOSTS = ['https://www.crunchyroll.com/*', 'https://beta-api.crunchyroll.com/*'];
+const CR_ORIGIN = 'https://www.crunchyroll.com';
+const CR_HOSTS = [
+  'https://www.crunchyroll.com/content/*',
+  'https://www.crunchyroll.com/accounts/*',
+  'https://beta-api.crunchyroll.com/content/*',
+  'https://beta-api.crunchyroll.com/accounts/*',
+];
 const TOKEN_MAX_AGE_MS = 4 * 60 * 1000;
 const UUID_IN_PATH = /\/content\/v\d\/(?:watch-history\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
 
@@ -35,25 +47,57 @@ async function persist() {
 }
 
 async function restore() {
-  if (auth) return;
+  if (!auth) {
+    try {
+      const data = (await browser.storage.session.get('crAuth')) as { crAuth?: CrAuth | null };
+      auth = data.crAuth ?? null;
+    } catch {
+      /* sin storage.session */
+    }
+  }
+}
+
+/** Borra el token de Crunchyroll (al vencer, al desconectar o si lo rechaza). */
+export async function clearCrunchyrollAuth(): Promise<void> {
+  auth = null;
   try {
-    const data = (await browser.storage.session.get('crAuth')) as { crAuth?: CrAuth | null };
-    auth = data.crAuth ?? null;
+    await browser.storage.session.remove('crAuth');
   } catch {
     /* sin storage.session */
   }
 }
 
+export interface CapturedRequest {
+  url: string;
+  tabId?: number;
+  initiator?: string;
+  originUrl?: string;
+  requestHeaders?: { name: string; value?: string }[];
+}
+
+/** Lee el token de un pedido de la web de Crunchyroll. Devuelve true si lo tomó. */
+export function captureFromRequest(details: CapturedRequest): boolean {
+  // Solo pedidos de una pestaña (los nuestros, desde el fondo, tienen tabId -1) hechos por crunchyroll.com.
+  if (details.tabId === undefined || details.tabId < 0) return false;
+  const from = details.initiator ?? (details.originUrl ? new URL(details.originUrl).origin : undefined);
+  if (from !== undefined && from !== CR_ORIGIN) return false;
+  const header = details.requestHeaders?.find((h) => h.name.toLowerCase() === 'authorization')?.value;
+  if (!header?.startsWith('Bearer ') || header.length > 8192) return false;
+  const token = header.slice(7);
+  const fromPath = UUID_IN_PATH.exec(new URL(details.url).pathname)?.[1] ?? null;
+  // Si cambió el token puede ser otra cuenta: no arrastramos el id anterior.
+  const accountId = fromPath ?? (auth?.token === token ? auth.accountId : null);
+  auth = { token, capturedAt: Date.now(), accountId };
+  void persist();
+  for (const resolve of waiters) resolve();
+  waiters.clear();
+  return true;
+}
+
 /** Hay que llamarlo al arrancar el service worker (en el primer tick). */
 export function startCrunchyrollTokenCapture(): void {
-  const listener = (details: { url: string; requestHeaders?: { name: string; value?: string }[] }) => {
-    const header = details.requestHeaders?.find((h) => h.name.toLowerCase() === 'authorization')?.value;
-    if (!header?.startsWith('Bearer ')) return undefined;
-    const accountId = UUID_IN_PATH.exec(new URL(details.url).pathname)?.[1] ?? auth?.accountId ?? null;
-    auth = { token: header.slice(7), capturedAt: Date.now(), accountId };
-    void persist();
-    for (const resolve of waiters) resolve();
-    waiters.clear();
+  const listener = (details: CapturedRequest) => {
+    captureFromRequest(details);
     return undefined;
   };
   try {
@@ -78,7 +122,14 @@ function waitForToken(timeoutMs: number): Promise<boolean> {
   });
 }
 
-export class CrunchyrollError extends Error {}
+export class CrunchyrollError extends Error {
+  /** unavailable: no hay sesión de Crunchyroll o el navegador no deja leerla. */
+  readonly code: 'unavailable' | 'unknown-format' | 'error';
+  constructor(message: string, code: CrunchyrollError['code'] = 'error') {
+    super(message);
+    this.code = code;
+  }
+}
 
 function isFresh(a: CrAuth | null): a is CrAuth {
   return a !== null && Date.now() - a.capturedAt < TOKEN_MAX_AGE_MS;
@@ -87,7 +138,9 @@ function isFresh(a: CrAuth | null): a is CrAuth {
 /** Hay un token de Crunchyroll reciente (p. ej. porque crunchyroll.com está abierto en otra pestaña). */
 export async function hasFreshCrToken(): Promise<boolean> {
   await restore();
-  return isFresh(auth);
+  if (isFresh(auth)) return true;
+  if (auth) await clearCrunchyrollAuth(); // vencido: no se guarda más de lo necesario
+  return false;
 }
 
 let opening: Promise<CrAuth> | null = null;
@@ -110,6 +163,7 @@ async function openForToken(): Promise<CrAuth> {
     if (!ok || !auth) {
       throw new CrunchyrollError(
         'No pude conectarme a Crunchyroll. Abrí crunchyroll.com en este navegador, iniciá sesión y probá de nuevo.',
+        'unavailable',
       );
     }
     return auth;
@@ -128,7 +182,16 @@ async function withAuth<T>(fn: (a: CrAuth) => Promise<T>): Promise<T> {
   try {
     return await fn(await ensureAuth());
   } catch (err) {
-    if (err instanceof UnauthorizedError) return fn(await ensureAuth(true));
+    if (!(err instanceof UnauthorizedError)) throw err;
+  }
+  try {
+    return await fn(await ensureAuth(true));
+  } catch (err) {
+    // Rechazo definitivo: el token no sirve, se borra.
+    if (err instanceof UnauthorizedError) {
+      await clearCrunchyrollAuth();
+      throw new CrunchyrollError('Crunchyroll rechazó la sesión. Volvé a iniciar sesión en crunchyroll.com.', 'unavailable');
+    }
     throw err;
   }
 }
@@ -152,10 +215,23 @@ async function accountId(a: CrAuth): Promise<string> {
 }
 
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50;
+export const MAX_HISTORY_PAGES = 50;
 
-/** Todo tu historial de Crunchyroll, página por página. */
-export function fetchCrunchyrollHistory(): Promise<CrunchyrollHistoryItem[]> {
+export interface HistoryRead {
+  items: CrunchyrollHistoryItem[];
+  /** complete: se leyó todo; partial: se cortó (seguir desde `nextPage`); empty: no hay historial. */
+  status: 'complete' | 'partial' | 'empty';
+  pagesRead: number;
+  nextPage: number | null;
+}
+
+/**
+ * Tu historial de Crunchyroll, página por página, desde `startPage` (revisión M7):
+ * - un error HTTP después de la primera página devuelve lo leído como "partial";
+ * - llegar al tope de páginas con páginas llenas también es "partial";
+ * - una respuesta con formato desconocido nunca cuenta como historial vacío.
+ */
+export function fetchCrunchyrollHistory(startPage = 1): Promise<HistoryRead> {
   return withAuth(async (a) => {
     const id = await accountId(a);
     const urls = [
@@ -165,19 +241,32 @@ export function fetchCrunchyrollHistory(): Promise<CrunchyrollHistoryItem[]> {
         `https://www.crunchyroll.com/content/v1/watch-history/${id}?page_size=${PAGE_SIZE}&page=${page}&locale=en-US`,
     ];
     let lastStatus = 0;
+    let unknownFormat = false;
     for (const build of urls) {
       const all: CrunchyrollHistoryItem[] = [];
-      let worked = false;
-      for (let page = 1; page <= MAX_PAGES; page++) {
+      let pagesRead = 0;
+      for (let page = startPage; page < startPage + MAX_HISTORY_PAGES; page++) {
         const { status, body } = await getJson(build(page), a);
-        lastStatus = status;
-        if (status !== 200) break;
-        worked = true;
-        const items = extractHistoryItems(body);
+        const items = status === 200 ? parseHistoryPage(body) : null;
+        if (items === null) {
+          if (pagesRead > 0) return { items: all, status: 'partial', pagesRead, nextPage: page };
+          lastStatus = status;
+          if (status === 200) unknownFormat = true;
+          break; // probamos la otra versión de la API
+        }
+        pagesRead++;
         all.push(...items);
-        if (items.length < PAGE_SIZE) break;
+        if (items.length < PAGE_SIZE) {
+          const done = all.length === 0 && startPage === 1 ? 'empty' : 'complete';
+          return { items: all, status: done, pagesRead, nextPage: null };
+        }
       }
-      if (worked) return all;
+      if (pagesRead === MAX_HISTORY_PAGES) {
+        return { items: all, status: 'partial', pagesRead, nextPage: startPage + MAX_HISTORY_PAGES };
+      }
+    }
+    if (unknownFormat) {
+      throw new CrunchyrollError('Crunchyroll devolvió el historial en un formato que no conozco.', 'unknown-format');
     }
     throw new CrunchyrollError(`Crunchyroll no devolvió el historial (HTTP ${lastStatus}).`);
   });
@@ -222,7 +311,10 @@ export async function crGet(url: string, opts: { allowOpenTab: boolean }): Promi
     if (!opts.allowOpenTab) {
       // Sin permiso: solo el token que ya hay. No pasa por ensureAuth, que es la que abre pestañas.
       const current = auth;
-      if (!isFresh(current)) return null;
+      if (!isFresh(current)) {
+        if (current) await clearCrunchyrollAuth(); // vencido: no se guarda más de lo necesario
+        return null;
+      }
       return await getJson(url, current);
     }
     try {
@@ -232,7 +324,11 @@ export async function crGet(url: string, opts: { allowOpenTab: boolean }): Promi
       return await getJson(url, await ensureAuth(true));
     }
   } catch (err) {
-    if (err instanceof UnauthorizedError || err instanceof CrunchyrollError) return null;
+    if (err instanceof UnauthorizedError) {
+      await clearCrunchyrollAuth(); // rechazo definitivo: el token no sirve
+      return null;
+    }
+    if (err instanceof CrunchyrollError) return null;
     throw err;
   }
 }
