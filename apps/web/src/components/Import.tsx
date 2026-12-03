@@ -2,9 +2,8 @@ import {
   buildImportCandidates,
   displayTitle,
   fetchListProgress,
+  filterPendingSaves,
   fetchMedia,
-  groupNetflixHistory,
-  parseNetflixCsv,
   planImport,
   saveEntries,
   searchAnime,
@@ -14,7 +13,8 @@ import {
   type WatchGroup,
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { readNetflixFile } from '../netflixFile.ts';
 import { EXTENSION_ZIP, requestCrunchyrollHistory, useExtension } from '../extension.ts';
 import { formatDate, plural } from '../format.ts';
 import { useSession } from '../session.tsx';
@@ -26,11 +26,12 @@ const SOURCE_LABEL: Record<Source, string> = { netflix: 'Netflix', crunchyroll: 
 
 type Phase =
   | { name: 'upload'; error?: string }
+  | { name: 'ready'; notice?: string }
   | { name: 'fetching' }
   | { name: 'matching'; done: number; total: number }
-  | { name: 'review' }
+  | { name: 'review'; error?: string }
   | { name: 'saving'; done: number; total: number }
-  | { name: 'done'; saved: number; skipped: number; failed: PlannedSave[] };
+  | { name: 'done'; saved: number; skipped: number; failed: PlannedSave[]; warning?: string };
 
 /** Segundos aproximados por consulta a AniList (límite de 30 por minuto). */
 const SECONDS_PER_REQUEST = 2.1;
@@ -44,50 +45,64 @@ export default function Import({ onDone }: { onDone: () => void }) {
   const [source, setSource] = useState<Source>('netflix');
   const [groups, setGroups] = useState<WatchGroup[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const matching = useRef<AbortController | null>(null);
+  const writing = useRef(false);
+  const saving = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    matching.current?.abort();
+    saving.current?.abort();
+  }, []);
 
   const searchDeps = { search: (q: string) => searchAnime(q, token), fetchById: (id: number) => fetchMedia(id, token) };
 
   async function handleFile(file: File) {
-    const rows = parseNetflixCsv(await file.text());
-    const groups = groupNetflixHistory(rows);
-    if (!groups.length) {
-      setPhase({ name: 'upload', error: 'No encontré títulos en ese archivo. ¿Es el CSV de "Actividad de visualización"?' });
-      return;
+    try {
+      const selectedGroups = await readNetflixFile(file);
+      setSource('netflix');
+      setGroups(selectedGroups);
+      setPhase({ name: 'ready' });
+    } catch (err) {
+      setPhase({ name: 'upload', error: (err as Error).message });
     }
-    await handleGroups(groups, 'netflix');
   }
 
   async function handleCrunchyroll() {
     setPhase({ name: 'fetching' });
     try {
-      const { groups, total } = await requestCrunchyrollHistory();
+      const { groups, total, status } = await requestCrunchyrollHistory();
       if (!groups.length) {
         setPhase({
           name: 'upload',
-          error: total
+          error: status === 'partial' ? 'La lectura se cortó antes de encontrar episodios terminados.' : total
             ? `Leí ${plural(total, 'registro')} de tu historial pero ningún episodio terminado.`
             : 'Tu historial de Crunchyroll está vacío (o no pude leerlo).',
         });
         return;
       }
-      await handleGroups(groups, 'crunchyroll');
+      setSource('crunchyroll');
+      setGroups(groups);
+      setPhase({ name: 'ready', notice: status === 'partial' ? 'El historial llegó incompleto. Podés revisar los títulos recibidos o cancelar.' : undefined });
     } catch (err) {
       setPhase({ name: 'upload', error: (err as Error).message });
     }
   }
 
   async function handleGroups(newGroups: WatchGroup[], from: Source) {
+    matching.current?.abort();
+    const controller = new AbortController();
+    matching.current = controller;
     setSource(from);
     setGroups(newGroups);
     setPhase({ name: 'matching', done: 0, total: newGroups.length });
     try {
-      const result = await buildImportCandidates(newGroups, searchDeps, (done, total) =>
-        setPhase({ name: 'matching', done, total }),
-      );
+      const result = await buildImportCandidates(newGroups, searchDeps, (done, total) => {
+        if (!controller.signal.aborted) setPhase({ name: 'matching', done, total });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       setCandidates(result);
       setPhase({ name: 'review' });
     } catch (err) {
-      setPhase({ name: 'upload', error: `Falló la búsqueda en AniList: ${(err as Error).message}` });
+      if (!controller.signal.aborted) setPhase({ name: 'upload', error: `Falló la búsqueda en AniList: ${(err as Error).message}` });
     }
   }
 
@@ -98,42 +113,85 @@ export default function Import({ onDone }: { onDone: () => void }) {
   /** Vuelve a buscar solo los títulos cuya búsqueda falló (p. ej. por el límite de AniList). */
   async function retryFailedSearches() {
     const keys = new Set(candidates.filter((c) => c.error).map((c) => c.key));
+    const controller = new AbortController();
+    matching.current?.abort();
+    matching.current = controller;
     setRetrying(true);
     try {
       const fresh = await buildImportCandidates(
         groups.filter((g) => keys.has(g.key)),
         searchDeps,
+        undefined,
+        { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       const byKey = new Map(fresh.map((c) => [c.key, c]));
       setCandidates((list) => list.map((c) => byKey.get(c.key) ?? c));
+    } catch (err) {
+      if (!controller.signal.aborted) setPhase({ name: 'review', error: (err as Error).message });
     } finally {
-      setRetrying(false);
+      if (!controller.signal.aborted) setRetrying(false);
     }
   }
 
-  async function savePlans(plans: PlannedSave[], skipped: number) {
+  async function savePlans(plans: PlannedSave[], skipped: number, signal: AbortSignal, previousSaved: number) {
+    if (!plans.length) {
+      setPhase({ name: 'done', saved: previousSaved, skipped, failed: [] });
+      return;
+    }
     setPhase({ name: 'saving', done: 0, total: plans.length });
-    const { failed } = await saveEntries(
+    const result = await saveEntries(
       token,
       plans.map(({ mediaId, status, progress }) => ({ mediaId, status, progress })),
       (done, total) => setPhase({ name: 'saving', done, total }),
+      { signal },
     );
-    const failedIds = new Set(failed.map((f) => f.input.mediaId));
+    if (signal.aborted) return;
+    const failedIds = new Set([...result.failed.map((f) => f.input.mediaId), ...result.pending.map((p) => p.mediaId)]);
     const failedPlans = plans.filter((p) => failedIds.has(p.mediaId));
     await queryClient.invalidateQueries({ queryKey: ['watching'] });
     await queryClient.invalidateQueries({ queryKey: ['completed'] });
-    setPhase({ name: 'done', saved: plans.length - failedPlans.length, skipped, failed: failedPlans });
+    setPhase({ name: 'done', saved: previousSaved + result.saved.length, skipped, failed: failedPlans, warning: result.stopped?.message });
   }
 
-  async function runImport() {
-    const existing = await fetchListProgress(token, viewer.id);
-    const plans = planImport(candidates, existing);
-    const selected = new Set(candidates.filter((c) => c.selected && c.media).map((c) => c.media!.id)).size;
-    await savePlans(plans, selected - plans.length);
+  async function runImport(previous?: Extract<Phase, { name: 'done' }>) {
+    if (writing.current) return;
+    writing.current = true;
+    const controller = new AbortController();
+    saving.current = controller;
+    const selected = previous?.failed.length ?? new Set(candidates.filter((c) => c.selected && c.media).map((c) => c.media!.id)).size;
+    setPhase({ name: 'saving', done: 0, total: selected });
+    try {
+      const existing = await fetchListProgress(token, viewer.id, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      let plans: PlannedSave[];
+      if (previous) {
+        const pending = new Set(filterPendingSaves(previous.failed, existing).map(p => p.mediaId));
+        plans = previous.failed.filter(p => pending.has(p.mediaId));
+      } else {
+        plans = planImport(candidates, existing);
+      }
+      await savePlans(plans, (previous?.skipped ?? 0) + selected - plans.length, controller.signal, previous?.saved ?? 0);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const error = `No se pudo terminar la importación. ${(err as Error).message}`;
+      setPhase(previous ? { ...previous, warning: error } : { name: 'review', error });
+    } finally {
+      writing.current = false;
+    }
   }
 
   if (phase.name === 'upload')
     return <Sources error={phase.error} onFile={handleFile} onCrunchyroll={handleCrunchyroll} />;
+
+  if (phase.name === 'ready') return (
+    <section className="mx-auto max-w-md space-y-4 py-12 text-center">
+      {phase.notice && <p role="status">{phase.notice}</p>}
+      <p>Se consultarán {plural(groups.length, 'título')} en AniList.</p>
+      <button onClick={() => handleGroups(groups, source)} className="rounded-xl bg-surface-2 px-4 py-2">Buscar coincidencias</button>
+      <button onClick={() => setPhase({ name: 'upload' })} className="px-4 py-2">Cancelar</button>
+    </section>
+  );
 
   if (phase.name === 'fetching')
     return (
@@ -162,25 +220,30 @@ export default function Import({ onDone }: { onDone: () => void }) {
           <div className="bg-accent-gradient h-full transition-all" style={{ width: `${(phase.done / Math.max(1, phase.total)) * 100}%` }} />
         </div>
         <RateLimitNotice />
+        {phase.name === 'matching' && <button className="mt-4 px-4 py-2" onClick={() => {
+          matching.current?.abort();
+          setPhase({ name: 'upload' });
+        }}>Cancelar búsqueda</button>}
       </div>
     );
 
   if (phase.name === 'done')
     return (
       <div className="mx-auto max-w-md py-16 text-center">
-        <p className="text-2xl font-semibold">¡Listo!</p>
+        <p className="text-2xl font-semibold">{phase.failed.length ? 'Importación pendiente' : '¡Listo!'}</p>
+        {phase.warning && <p role="alert">{phase.warning}</p>}
         <p className="mt-2 text-muted">
           Se guardaron {plural(phase.saved, 'anime')}.
           {phase.skipped > 0 && ` ${plural(phase.skipped, 'anime')} ya tenía${phase.skipped === 1 ? '' : 'n'} igual o más progreso.`}
         </p>
         {phase.failed.length > 0 && (
           <div className="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-300">
-            <p>No se pudieron guardar: {phase.failed.map((p) => displayTitle(p.media)).join(', ')}</p>
+            <p>Pendientes de confirmar: {phase.failed.map((p) => displayTitle(p.media)).join(', ')}</p>
             <button
               className="mt-2 rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line"
-              onClick={() => savePlans(phase.failed, 0)}
+              onClick={() => runImport(phase)}
             >
-              Reintentar los que fallaron
+              Reintentar los pendientes
             </button>
           </div>
         )}
@@ -199,6 +262,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        {phase.error && <p role="alert" className="w-full text-red-300">{phase.error}</p>}
         <div>
           <h2 className="text-lg font-semibold">Revisá las coincidencias</h2>
           <p className="text-sm text-muted">
@@ -250,7 +314,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
         </button>
         <button
           disabled={selectedCount === 0}
-          onClick={runImport}
+          onClick={() => runImport()}
           className="bg-accent-gradient rounded-xl px-5 py-2.5 font-medium text-white disabled:opacity-40"
         >
           Importar {plural(selectedCount, 'anime')}
@@ -277,7 +341,7 @@ function Sources({
       <p className="text-sm text-muted">
         Trae lo que ya viste. Podés importar las dos plataformas: nunca se baja un progreso que ya tengas.
       </p>
-      {error && <p className="mt-3 rounded-xl bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>}
+      {error && <p role="alert" className="mt-3 rounded-xl bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</p>}
 
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">

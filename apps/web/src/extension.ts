@@ -1,8 +1,10 @@
-import { reviveWatchGroups, type CrDubResult, type DubRequestItem, type WatchGroup } from '@anime-tracker/core';
+import { BRIDGE_FROM_APP as FROM_APP, BRIDGE_FROM_EXT as FROM_EXT, BRIDGE_LIMITS, reviveWatchGroups,
+  type AppToExtension, type CrunchyrollHistoryResult, type ExtensionToApp, type CrDubResult, type DubRequestItem } from '@anime-tracker/core';
 import { useEffect, useState } from 'react';
 
-const FROM_APP = 'anime-tracker-app';
-const FROM_EXT = 'anime-tracker-ext';
+function post(message: AppToExtension) {
+  window.postMessage(message, window.location.origin);
+}
 
 export const EXTENSION_ZIP = `${import.meta.env.BASE_URL}anime-tracker-extension.zip`;
 
@@ -11,39 +13,37 @@ export function useExtension(): { installed: boolean; version: string | null } {
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (e.source === window && e.data?.source === FROM_EXT && e.data.type === 'hello') setVersion(String(e.data.version));
+      if (e.source === window && e.origin === location.origin && e.data?.source === FROM_EXT && e.data.type === 'hello') setVersion(String(e.data.version));
     };
     window.addEventListener('message', onMessage);
-    window.postMessage({ source: FROM_APP, type: 'ping' }, window.location.origin);
+    post({ source: FROM_APP, type: 'ping' });
     return () => window.removeEventListener('message', onMessage);
   }, []);
   return { installed: version !== null, version };
 }
 
-export interface CrunchyrollHistory {
-  groups: WatchGroup[];
-  total: number;
-}
+type CrunchyrollHistory = Extract<CrunchyrollHistoryResult, { ok: true }>;
 
 /** Le pide a la extensión tu historial de Crunchyroll, ya agrupado por serie y temporada. */
 export function requestCrunchyrollHistory(timeoutMs = 180_000): Promise<CrunchyrollHistory> {
-  const requestId = Math.random().toString(36).slice(2);
+  const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener('message', onMessage);
       reject(new Error('La extensión no respondió. ¿Está instalada y activada?'));
     }, timeoutMs);
     function onMessage(e: MessageEvent) {
-      const data = e.data as { source?: string; type?: string; requestId?: string; ok?: boolean; error?: string; groups?: unknown[]; total?: number };
-      if (e.source !== window || data?.source !== FROM_EXT || data.type !== 'crunchyroll-history-result') return;
+      const data = e.data as ExtensionToApp;
+      if (e.source !== window || e.origin !== location.origin || data?.source !== FROM_EXT || data.type !== 'crunchyroll-history-result') return;
       if (data.requestId !== requestId) return;
       clearTimeout(timer);
       window.removeEventListener('message', onMessage);
-      if (data.ok) resolve({ groups: reviveWatchGroups(data.groups ?? []), total: data.total ?? 0 });
+      if (data.ok && Array.isArray(data.groups)) resolve({ ...data, groups: reviveWatchGroups(data.groups) });
+      else if (data.ok) reject(new Error('La extensión devolvió un historial ilegible.'));
       else reject(new Error(data.error ?? 'Error desconocido'));
     }
     window.addEventListener('message', onMessage);
-    window.postMessage({ source: FROM_APP, type: 'crunchyroll-history', requestId }, window.location.origin);
+    post({ source: FROM_APP, type: 'crunchyroll-history', requestId, startPage: 1 });
   });
 }
 
@@ -58,23 +58,30 @@ export function supportsDubInfo(version: string | null): boolean {
  * Le pide a la extensión el doblaje de Crunchyroll. Sin `allowOpenTab` solo usa
  * lo que ya sabe o un token reciente (nunca abre pestañas). Si no responde, {}.
  */
-export function requestDubInfo(items: DubRequestItem[], allowOpenTab: boolean): Promise<Record<number, CrDubResult>> {
-  if (items.length === 0) return Promise.resolve({});
-  const requestId = Math.random().toString(36).slice(2);
+export async function requestDubInfo(items: DubRequestItem[], allowOpenTab: boolean): Promise<Record<number, CrDubResult>> {
+  if (items.length === 0) return {};
+  if (items.length > BRIDGE_LIMITS.maxDubItems) {
+    const results: Record<number, CrDubResult> = {};
+    for (let i = 0; i < items.length; i += BRIDGE_LIMITS.maxDubItems) {
+      Object.assign(results, await requestDubInfo(items.slice(i, i + BRIDGE_LIMITS.maxDubItems), allowOpenTab));
+    }
+    return results;
+  }
+  const requestId = crypto.randomUUID();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       window.removeEventListener('message', onMessage);
       resolve({});
     }, allowOpenTab ? 180_000 : 8_000);
     function onMessage(e: MessageEvent) {
-      const data = e.data as { source?: string; type?: string; requestId?: string; ok?: boolean; results?: Record<number, CrDubResult> };
-      if (e.source !== window || data?.source !== FROM_EXT || data.type !== 'dub-info-result') return;
+      const data = e.data as ExtensionToApp;
+      if (e.source !== window || e.origin !== location.origin || data?.source !== FROM_EXT || data.type !== 'dub-info-result') return;
       if (data.requestId !== requestId) return;
       clearTimeout(timer);
       window.removeEventListener('message', onMessage);
       resolve(data.ok && data.results ? data.results : {});
     }
     window.addEventListener('message', onMessage);
-    window.postMessage({ source: FROM_APP, type: 'dub-info', requestId, items, allowOpenTab }, window.location.origin);
+    post({ source: FROM_APP, type: 'dub-info', requestId, items, allowOpenTab });
   });
 }
