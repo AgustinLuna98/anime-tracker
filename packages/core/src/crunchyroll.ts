@@ -146,8 +146,6 @@ export function groupCrunchyrollHistory(items: CrunchyrollHistoryItem[]): WatchG
     season: number | null;
     episodes: Set<string>;
     titles: Set<string>;
-    minNumber: number;
-    maxNumber: number;
     lastWatched: Date | null;
   }
   const groups = new Map<string, Acc>();
@@ -164,8 +162,6 @@ export function groupCrunchyrollHistory(items: CrunchyrollHistoryItem[]): WatchG
         season,
         episodes: new Set(),
         titles: new Set(),
-        minNumber: Infinity,
-        maxNumber: 0,
         lastWatched: null,
       };
       groups.set(key, acc);
@@ -177,28 +173,67 @@ export function groupCrunchyrollHistory(items: CrunchyrollHistoryItem[]): WatchG
     if (!isCrunchyrollWatched(item, info)) continue;
     acc.episodes.add(info.episodeNumber !== null ? `n${info.episodeNumber}` : `id${info.episodeId ?? info.episodeTitle}`);
     if (info.episodeTitle) acc.titles.add(info.episodeTitle);
-    if (info.episodeNumber !== null) {
-      acc.minNumber = Math.min(acc.minNumber, info.episodeNumber);
-      acc.maxNumber = Math.max(acc.maxNumber, info.episodeNumber);
-    }
   }
 
   const result: WatchGroup[] = [];
   for (const [key, acc] of groups) {
-    const count = acc.episodes.size;
-    if (count === 0) continue;
-    // Si viste desde el 1, el número más alto es tu progreso (aunque falte alguno
-    // en el historial). Si la numeración arranca en otro lado (p. ej. 13 en la
-    // temporada 2), contamos episodios.
-    const watched = acc.season === null ? 1 : acc.minNumber <= 1 ? Math.max(count, Math.floor(acc.maxNumber)) : count;
+    if (acc.episodes.size === 0) continue;
+    const episodeKeys = [...acc.episodes];
     result.push({
       key,
       show: acc.show,
       season: acc.season,
       episodeTitles: [...acc.titles],
-      watched,
+      watched: watchedFromKeys(acc.season, episodeKeys),
       lastWatched: acc.lastWatched,
+      episodeKeys,
     });
   }
-  return result.sort((a, b) => (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0));
+  return sortByLastWatched(result);
+}
+
+const sortByLastWatched = (groups: WatchGroup[]) =>
+  groups.sort((a, b) => (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0));
+
+/**
+ * Episodios vistos a partir de sus claves ("n12" = episodio 12, "id…" = sin número).
+ * Si viste desde el 1, el número más alto es tu progreso (aunque falte alguno en el
+ * historial). Si la numeración arranca en otro lado (p. ej. 13 en la temporada 2),
+ * contamos episodios.
+ */
+export function watchedFromKeys(season: number | null, episodeKeys: string[]): number {
+  if (season === null) return 1;
+  const nums = episodeKeys.filter((k) => k.startsWith('n')).map((k) => Number(k.slice(1))).filter(Number.isFinite);
+  const count = new Set(episodeKeys).size;
+  if (nums.length === 0) return count;
+  return Math.min(...nums) <= 1 ? Math.max(count, Math.floor(Math.max(...nums))) : count;
+}
+
+/**
+ * Une grupos de Crunchyroll leídos en partes (p. ej. "Continuar importación" desde
+ * `nextPage`) sin contar dos veces un episodio ni perder los que no tienen número.
+ */
+export function mergeCrunchyrollGroups(...parts: WatchGroup[][]): WatchGroup[] {
+  const byKey = new Map<string, WatchGroup>();
+  for (const group of parts.flat()) {
+    const prev = byKey.get(group.key);
+    if (!prev) {
+      byKey.set(group.key, { ...group, episodeTitles: [...group.episodeTitles], episodeKeys: [...(group.episodeKeys ?? [])] });
+      continue;
+    }
+    const keys = [...new Set([...(prev.episodeKeys ?? []), ...(group.episodeKeys ?? [])])];
+    const lastWatched =
+      prev.lastWatched && group.lastWatched
+        ? (prev.lastWatched > group.lastWatched ? prev.lastWatched : group.lastWatched)
+        : (prev.lastWatched ?? group.lastWatched);
+    byKey.set(group.key, {
+      ...prev,
+      episodeTitles: [...new Set([...prev.episodeTitles, ...group.episodeTitles])],
+      episodeKeys: keys,
+      // Sin claves (datos de otra versión) no se puede deduplicar: el mayor de los dos.
+      watched: keys.length ? watchedFromKeys(prev.season, keys) : Math.max(prev.watched, group.watched),
+      lastWatched,
+    });
+  }
+  return sortByLastWatched([...byKey.values()]);
 }
