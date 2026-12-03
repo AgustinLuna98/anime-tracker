@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App.tsx';
-import { SESSION_ID_KEY } from './auth.ts';
+import { REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 
 vi.mock('@anime-tracker/core', async (original) => ({
   ...(await original<typeof core>()), fetchViewer: vi.fn(), abortAniListRequests: vi.fn(),
@@ -25,7 +25,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); client.clear(); onlineManager.setOnline(true); vi.unstubAllGlobals(); });
 function session() {
   localStorage.setItem(SESSION_ID_KEY, 'sesion-prueba');
-  sessionStorage.setItem('anime-tracker.token', JSON.stringify({ token: 'ficticio', expiresAt: Date.now() + 50000, sessionId: 'sesion-prueba' }));
+  localStorage.setItem(REMEMBERED_KEY, JSON.stringify({ token: 'ficticio', expiresAt: Date.now() + 50000, sessionId: 'sesion-prueba' }));
 }
 async function render() {
   await act(async () => root.render(<QueryClientProvider client={client}><App /></QueryClientProvider>));
@@ -68,10 +68,11 @@ it('muestra la pausa de cuota mientras el perfil sigue pendiente y el token venc
     expect(host.textContent).toContain('Conectando');
     act(() => notify({ reason: 'rate-limit', until: Date.now() + 60_000 }));
     expect(host.querySelector('[role=alert]')?.textContent).toContain('limitó las consultas');
-    expect(host.textContent).toContain('Reintentar');
+    expect(host.querySelector('button')?.textContent).toBe('Reintentando en 60 s');
+    expect(host.querySelector('button')?.disabled).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(50_001));
     expect(host.textContent).toContain('Anime Tracker');
-    expect(sessionStorage.getItem('anime-tracker.token')).toBeNull();
+    expect(localStorage.getItem(REMEMBERED_KEY)).toBeNull();
     expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
   } finally {
     vi.useRealTimers();
@@ -92,7 +93,7 @@ it('solo cierra la sesión que recibió el 401 aunque provenga de otra consulta'
     await expect(core.fetchListProgress('ficticio', 1)).rejects.toMatchObject({ status: 401 });
   });
   expect(host.textContent).toContain('Anime Tracker');
-  expect(sessionStorage.getItem('anime-tracker.token')).toBeNull();
+  expect(localStorage.getItem(REMEMBERED_KEY)).toBeNull();
   expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
 });
 
@@ -113,8 +114,49 @@ it('muestra cómo retirar la extensión anterior incluso después de cerrar sesi
   act(() => window.dispatchEvent(new MessageEvent('message', { source: window, origin: location.origin,
     data: { source: core.BRIDGE_FROM_EXT, type: 'hello', version: '0.4.0' } })));
   const notice = host.querySelector('aside')!;
-  expect(notice.querySelector('summary')?.textContent).toBe('Actualizá la extensión');
+  expect(notice.querySelector('summary')?.textContent).toContain('Actualizá la extensión');
   expect(notice.textContent).toContain('Desconectar');
   expect(notice.textContent).toContain('revocá el acceso');
   expect(notice.querySelector('a[download]')?.getAttribute('href')).toContain('anime-tracker-extension.zip');
+});
+
+it('una pestaña abierta adopta el ingreso y el cambio de cuenta de otra pestaña', async () => {
+  vi.mocked(core.fetchViewer).mockImplementation(() => new Promise(() => {}));
+  await render();
+  expect(host.textContent).toContain('Anime Tracker');
+  session();
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+  expect(core.fetchViewer).toHaveBeenCalledWith('ficticio');
+  localStorage.setItem(REMEMBERED_KEY, JSON.stringify({ token: 'segunda', sessionId: 'sesion-nueva', expiresAt: Date.now() + 60_000 }));
+  localStorage.setItem(SESSION_ID_KEY, 'sesion-nueva');
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: REMEMBERED_KEY })));
+  expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
+  expect(core.fetchViewer).toHaveBeenCalledWith('segunda');
+  localStorage.clear();
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: null })));
+  expect(host.textContent).toContain('Anime Tracker');
+});
+
+it.each(['rate-limit', 'network'] as const)('bloquea el reintento durante la pausa %s y lo habilita al vencer', async reason => {
+  vi.useFakeTimers();
+  try {
+    session();
+    let notify!: (pause: core.RateLimitPause | null) => void;
+    vi.spyOn(core, 'onRateLimitPause').mockImplementation(listener => { notify = listener; return () => {}; });
+    vi.mocked(core.fetchViewer).mockRejectedValue(new core.AniListError('Esperando', reason === 'network' ? 0 : 429));
+    await render();
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    act(() => notify({ reason, until: Date.now() + 45_000 }));
+    const retry = host.querySelector('button')!;
+    expect(retry.textContent).toBe('Reintentando en 45 s');
+    expect(retry.disabled).toBe(true);
+    await act(async () => { retry.click(); await vi.advanceTimersByTimeAsync(44_000); });
+    expect(retry.textContent).toBe('Reintentando en 1 s');
+    expect(core.fetchViewer).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(retry.disabled).toBe(false);
+    expect(retry.textContent).toBe('Reintentar');
+    await act(async () => retry.click());
+    expect(core.fetchViewer).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
 });

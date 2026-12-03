@@ -1,7 +1,7 @@
-import { abortAniListRequests, AniListError, fetchViewer, onAniListUnauthorized, onRateLimitPause, type RateLimitPause } from '@anime-tracker/core';
+import { abortAniListRequests, AniListError, fetchViewer, onAniListUnauthorized } from '@anime-tracker/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
-import { getSession, logout, SESSION_ID_KEY } from './auth.ts';
+import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import Completed from './components/Completed.tsx';
 import ExtensionUpdateNotice from './components/ExtensionUpdateNotice.tsx';
 import Header, { type Tab } from './components/Header.tsx';
@@ -11,6 +11,7 @@ import Recommendations from './components/Recommendations.tsx';
 import Watching from './components/Watching.tsx';
 import { SessionContext } from './session.tsx';
 import { useExtension } from './extension.ts';
+import { useRateLimitPause } from './useRateLimitPause.ts';
 
 const TAB_KEY = 'anime-tracker.tab';
 
@@ -29,32 +30,36 @@ export default function App({ loginError }: { loginError?: string | null }) {
   const [session, setSession] = useState(getSession);
   const queryClient = useQueryClient();
 
-  const clearView = useCallback(() => {
-    if (session) abortAniListRequests(session.token);
-    queryClient.clear();
-    setSession(null);
+  const syncSession = useCallback(() => {
+    const current = getSession();
+    const changed = current?.sessionId !== session?.sessionId || current?.token !== session?.token;
+    if (changed) {
+      if (session) abortAniListRequests(session.token);
+      queryClient.clear();
+    }
+    if (changed || current?.expiresAt !== session?.expiresAt) setSession(current);
+    return current;
   }, [queryClient, session]);
 
   const handleLogout = useCallback(() => {
-    logout();
-    clearView();
-  }, [clearView]);
+    if (session) logout(session.sessionId);
+    syncSession();
+  }, [session, syncSession]);
 
   useEffect(() => {
-    if (!session) return;
     let timer: ReturnType<typeof setTimeout>;
     const check = () => {
       clearTimeout(timer);
-      const current = getSession();
-      if (current?.sessionId !== session.sessionId) return clearView();
-      timer = setTimeout(check, Math.min(current.expiresAt - Date.now(), 2_147_483_647));
+      const current = syncSession();
+      if (current) timer = setTimeout(check, Math.min(current.expiresAt - Date.now(), 2_147_483_647));
     };
     const storage = (event: StorageEvent) => {
-      if (event.key === SESSION_ID_KEY || event.key === null) check();
+      if (event.key === SESSION_ID_KEY || event.key === REMEMBERED_KEY || event.key === null) check();
     };
     check();
     const unsubscribe = onAniListUnauthorized(token => {
-      if (session.token === token && getSession()?.sessionId === session.sessionId) handleLogout();
+      const active = getSession();
+      if (session?.token === token && active?.token === token && active.sessionId === session.sessionId) handleLogout();
     });
     window.addEventListener('storage', storage);
     window.addEventListener('focus', check);
@@ -66,7 +71,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [session, clearView, handleLogout]);
+  }, [session, syncSession, handleLogout]);
 
   return <>
     {extension.status === 'outdated' && <ExtensionUpdateNotice />}
@@ -76,8 +81,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
 
 function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>(readTab);
-  const [pause, setPause] = useState<RateLimitPause | null>(null);
-  useEffect(() => onRateLimitPause(setPause), []);
+  const { pause, seconds } = useRateLimitPause();
   const viewer = useQuery({ queryKey: ['viewer'], queryFn: () => fetchViewer(token), staleTime: Infinity });
 
   useEffect(() => {
@@ -94,11 +98,12 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
       <FullScreen>
         <p role="alert">{!navigator.onLine || viewer.fetchStatus === 'paused' || pause?.reason === 'network' ? 'Sin conexión con AniList.'
           : pause?.reason === 'rate-limit' || (viewer.error instanceof AniListError && viewer.error.status === 429)
-            ? 'AniList limitó las consultas. Reintentá cuando termine la pausa.'
+            ? 'AniList limitó las consultas.'
             : viewer.error?.message ?? 'No se pudo conectar con AniList.'}</p>
         <div className="mt-4 flex gap-3">
-          <button className="rounded-lg bg-surface-2 px-4 py-2" onClick={() => viewer.refetch()}>
-            Reintentar
+          <button className="rounded-lg bg-surface-2 px-4 py-2 tabular-nums disabled:cursor-wait disabled:opacity-70"
+            disabled={seconds > 0} onClick={() => viewer.refetch()}>
+            {seconds > 0 ? `Reintentando en ${seconds} s` : 'Reintentar'}
           </button>
           <button className="rounded-lg px-4 py-2 text-muted" onClick={onLogout}>
             Cerrar sesión
