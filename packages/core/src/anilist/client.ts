@@ -352,6 +352,8 @@ export function createAniListClient(options: AniListClientOptions = {}): AniList
     if (opts.signal?.aborted) entry.ctl.abort();
     else opts.signal?.addEventListener('abort', onCallerAbort, { once: true });
     const timeoutMs = opts.timeoutMs ?? defaultTimeout;
+    // Una escritura cuya respuesta se pierde pudo haberse aplicado: no se reenvía a ciegas.
+    const isMutation = /^\s*mutation\b/.test(query);
 
     const run = async (): Promise<T> => {
       let rateRetries = 0;
@@ -359,6 +361,8 @@ export function createAniListClient(options: AniListClientOptions = {}): AniList
       for (;;) {
         if (signal.aborted) throw aborted();
         await waitTurn(signal);
+        // Otra pestaña pudo recibir un 429 mientras esperábamos el turno: se revisa justo antes de enviar.
+        if (shared.read().pauseUntil > Date.now()) continue;
 
         const attempt = new AbortController();
         const forward = () => attempt.abort();
@@ -388,6 +392,13 @@ export function createAniListClient(options: AniListClientOptions = {}): AniList
             if (timedOut) {
               // No reintentamos: si era una mutación, AniList pudo haberla aplicado.
               throw new AniListError('AniList tardó demasiado en responder.', 0, 'timeout');
+            }
+            if (isMutation) {
+              throw new AniListError(
+                'Se perdió la conexión con AniList mientras se guardaba: no sé si se aplicó.',
+                0,
+                'network',
+              );
             }
             if (networkRetries++ < MAX_NETWORK_RETRIES) {
               await setPause(DEFAULT_PAUSE_MS, 'network');
