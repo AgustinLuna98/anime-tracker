@@ -78,6 +78,24 @@ it('muestra la pausa de cuota mientras el perfil sigue pendiente y el token venc
   }
 });
 
+it('solo cierra la sesión que recibió el 401 aunque provenga de otra consulta', async () => {
+  session();
+  core.configureAniListClient({ minIntervalMs: 0 });
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+  vi.mocked(core.fetchViewer).mockImplementationOnce(() => new Promise(() => {}));
+  await render();
+  await act(async () => {
+    await expect(core.fetchListProgress('otra-sesion', 1)).rejects.toMatchObject({ status: 401 });
+  });
+  expect(host.textContent).toContain('Conectando');
+  await act(async () => {
+    await expect(core.fetchListProgress('ficticio', 1)).rejects.toMatchObject({ status: 401 });
+  });
+  expect(host.textContent).toContain('Anime Tracker');
+  expect(sessionStorage.getItem('anime-tracker.token')).toBeNull();
+  expect(core.abortAniListRequests).toHaveBeenCalledWith('ficticio');
+});
+
 it('explica por qué un Client ID inválido no se guarda', async () => {
   await render();
   const input = host.querySelector('input')!;

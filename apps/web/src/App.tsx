@@ -1,4 +1,4 @@
-import { abortAniListRequests, AniListError, fetchViewer, onRateLimitPause, type RateLimitPause } from '@anime-tracker/core';
+import { abortAniListRequests, AniListError, fetchViewer, onAniListUnauthorized, onRateLimitPause, type RateLimitPause } from '@anime-tracker/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, SESSION_ID_KEY } from './auth.ts';
@@ -50,16 +50,20 @@ export default function App({ loginError }: { loginError?: string | null }) {
       if (event.key === SESSION_ID_KEY || event.key === null) check();
     };
     check();
+    const unsubscribe = onAniListUnauthorized(token => {
+      if (session.token === token && getSession()?.sessionId === session.sessionId) handleLogout();
+    });
     window.addEventListener('storage', storage);
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
       clearTimeout(timer);
+      unsubscribe();
       window.removeEventListener('storage', storage);
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [session, clearView]);
+  }, [session, clearView, handleLogout]);
 
   if (!session) return <Login initialError={loginError} />;
   return <Signed key={session.sessionId} token={session.token} onLogout={handleLogout} />;
@@ -78,11 +82,6 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
       /* sin almacenamiento */
     }
   }, [tab]);
-
-  useEffect(() => {
-    // Token vencido o revocado: volvemos al login.
-    if (viewer.error instanceof AniListError && viewer.error.status === 401) onLogout();
-  }, [viewer.error, onLogout]);
 
   const waiting = viewer.isPending && (viewer.fetchStatus === 'paused' || !navigator.onLine || pause !== null);
   if (viewer.isError || waiting)
