@@ -1,5 +1,7 @@
 import {
   buildImportCandidates,
+  BRIDGE_LIMITS,
+  mergeCrunchyrollGroups,
   displayTitle,
   fetchListProgress,
   filterPendingSaves,
@@ -26,7 +28,7 @@ const SOURCE_LABEL: Record<Source, string> = { netflix: 'Netflix', crunchyroll: 
 
 type Phase =
   | { name: 'upload'; error?: string }
-  | { name: 'ready'; notice?: string }
+  | { name: 'ready'; notice?: string; nextPage?: number; error?: string }
   | { name: 'fetching' }
   | { name: 'matching'; done: number; total: number }
   | { name: 'review'; error?: string }
@@ -37,6 +39,7 @@ type Phase =
 const SECONDS_PER_REQUEST = 2.1;
 
 export default function Import({ onDone }: { onDone: () => void }) {
+  const extension = useExtension();
   const { token, viewer } = useSession();
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ name: 'upload' });
@@ -46,6 +49,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
   const [groups, setGroups] = useState<WatchGroup[]>([]);
   const [retrying, setRetrying] = useState(false);
   const matching = useRef<AbortController | null>(null);
+  const readingHistory = useRef(false);
   const writing = useRef(false);
   const saving = useRef<AbortController | null>(null);
   useEffect(() => () => {
@@ -67,23 +71,33 @@ export default function Import({ onDone }: { onDone: () => void }) {
   }
 
   async function handleCrunchyroll() {
+    if (readingHistory.current) return;
+    readingHistory.current = true;
+    const previous = phase.name === 'ready' && phase.nextPage ? phase : null;
+    const startPage = previous?.nextPage ?? 1;
     setPhase({ name: 'fetching' });
     try {
-      const { groups, total, status } = await requestCrunchyrollHistory();
-      if (!groups.length) {
-        setPhase({
-          name: 'upload',
-          error: status === 'partial' ? 'La lectura se cortó antes de encontrar episodios terminados.' : total
-            ? `Leí ${plural(total, 'registro')} de tu historial pero ningún episodio terminado.`
-            : 'Tu historial de Crunchyroll está vacío (o no pude leerlo).',
-        });
+      const page = await requestCrunchyrollHistory(startPage);
+      const collected = mergeCrunchyrollGroups(previous ? groups : [], page.groups);
+      const partial = page.status === 'partial';
+      const cursor = page.nextPage;
+      const nextPage = partial && cursor !== null && Number.isInteger(cursor)
+        && cursor >= startPage && cursor <= BRIDGE_LIMITS.maxHistoryPage ? cursor : undefined;
+      if (!collected.length && !nextPage) {
+        const error = partial ? 'La lectura se cortó antes de encontrar episodios terminados.'
+          : page.status === 'empty' && !previous ? 'Tu historial de Crunchyroll está vacío.'
+          : 'No encontramos episodios terminados en tu historial.';
+        setPhase({ name: 'upload', error });
         return;
       }
       setSource('crunchyroll');
-      setGroups(groups);
-      setPhase({ name: 'ready', notice: status === 'partial' ? 'El historial llegó incompleto. Podés revisar los títulos recibidos o cancelar.' : undefined });
+      setGroups(collected);
+      setPhase({ name: 'ready', nextPage, notice: partial ? 'La extensión leyó una parte del historial.' : undefined });
     } catch (err) {
-      setPhase({ name: 'upload', error: (err as Error).message });
+      const error = (err as Error).message;
+      setPhase(previous ? { ...previous, error } : { name: 'upload', error });
+    } finally {
+      readingHistory.current = false;
     }
   }
 
@@ -182,13 +196,17 @@ export default function Import({ onDone }: { onDone: () => void }) {
   }
 
   if (phase.name === 'upload')
-    return <Sources error={phase.error} onFile={handleFile} onCrunchyroll={handleCrunchyroll} />;
+    return <Sources extension={extension} error={phase.error} onFile={handleFile} onCrunchyroll={handleCrunchyroll} />;
 
   if (phase.name === 'ready') return (
     <section className="mx-auto max-w-md space-y-4 py-12 text-center">
       {phase.notice && <p role="status">{phase.notice}</p>}
-      <p>Se consultarán {plural(groups.length, 'título')} en AniList.</p>
-      <button onClick={() => handleGroups(groups, source)} className="rounded-xl bg-surface-2 px-4 py-2">Buscar coincidencias</button>
+      {phase.error && <p role="alert">{phase.error}</p>}
+      {phase.nextPage && <button onClick={handleCrunchyroll} disabled={extension.status !== 'ready'} className="rounded-xl bg-surface-2 px-4 py-2 disabled:opacity-50">Continuar importación</button>}
+      {groups.length > 0 ? <>
+        <p>Se consultarán {plural(groups.length, 'título')} en AniList.</p>
+        <button onClick={() => handleGroups(groups, source)} className="rounded-xl bg-surface-2 px-4 py-2">Buscar coincidencias</button>
+      </> : <p>Todavía no encontramos episodios terminados.</p>}
       <button onClick={() => setPhase({ name: 'upload' })} className="px-4 py-2">Cancelar</button>
     </section>
   );
@@ -325,16 +343,17 @@ export default function Import({ onDone }: { onDone: () => void }) {
 }
 
 function Sources({
+  extension,
   error,
   onFile,
   onCrunchyroll,
 }: {
+  extension: ReturnType<typeof useExtension>;
   error?: string;
   onFile: (f: File) => void;
   onCrunchyroll: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  const extension = useExtension();
   return (
     <div className="mx-auto max-w-4xl py-4">
       <h2 className="text-lg font-semibold">Importar historial</h2>
