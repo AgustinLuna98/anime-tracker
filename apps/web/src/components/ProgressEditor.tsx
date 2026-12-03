@@ -25,7 +25,9 @@ export default function ProgressEditor({
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const max = maxProgress(media);
-  const update = progressUpdate(media, text.trim() === '' ? Number.NaN : Number(text), progress);
+  const value = Number(text);
+  const valid = text.trim() !== '' && Number.isSafeInteger(value) && value >= 0;
+  const update = valid ? progressUpdate(media, value, progress) : null;
   const unchanged = update !== null && update.progress === progress && update.status === 'CURRENT';
 
   useEffect(() => {
@@ -49,7 +51,10 @@ export default function ProgressEditor({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (update && !unchanged && !saving) void save(update);
+    if (!update || unchanged || saving) return;
+    if (update.status === 'COMPLETED' && media.episodes !== null && value > media.episodes
+        && !window.confirm(`Esta serie tiene ${media.episodes} episodios. ¿Querés guardar ese total y marcarla como completada?`)) return;
+    void save(update);
   };
 
   return (
@@ -71,6 +76,7 @@ export default function ProgressEditor({
           min={0}
           max={max ?? undefined}
           step={1}
+          aria-invalid={text !== '' && !valid}
           value={text}
           disabled={saving}
           onChange={(e) => setText(e.target.value)}
