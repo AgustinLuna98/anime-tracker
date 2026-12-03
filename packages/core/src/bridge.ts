@@ -7,8 +7,29 @@ import type { WatchGroup } from './watch.ts';
  * en el almacenamiento de la pestaña. Lo usan apps/web y apps/extension.
  */
 
+/*
+ * Protocolo y versiones (segunda revisión, A2/A3):
+ * - Descubrimiento: la app manda { source: BRIDGE_FROM_APP, type: 'ping' } y la extensión
+ *   contesta { source: BRIDGE_FROM_EXT, type: 'hello', version, protocol }. La extensión
+ *   0.4.0 (ZIP anterior) contesta sin `protocol`: así se la reconoce.
+ * - Todo lo operativo (sesión, historial, doblaje) viaja con los sources "/2". El puente
+ *   anterior solo escucha 'anime-tracker-app', así que ignora estos mensajes aunque esté
+ *   instalado junto al nuevo.
+ */
+export const BRIDGE_PROTOCOL = 2;
+/** Solo para el descubrimiento (`ping` → `hello`), compatible con el ZIP anterior. */
 export const BRIDGE_FROM_APP = 'anime-tracker-app';
 export const BRIDGE_FROM_EXT = 'anime-tracker-ext';
+/** Mensajes operativos del protocolo 2. */
+export const BRIDGE_FROM_APP_V2 = 'anime-tracker-app/2';
+export const BRIDGE_FROM_EXT_V2 = 'anime-tracker-ext/2';
+
+/** El saludo es de una extensión que habla el protocolo actual (si no, es el ZIP anterior). */
+export function isCurrentExtensionHello(data: unknown): data is { source: typeof BRIDGE_FROM_EXT; type: 'hello'; version: string; protocol: number } {
+  if (!data || typeof data !== 'object') return false;
+  const d = data as Record<string, unknown>;
+  return d.source === BRIDGE_FROM_EXT && d.type === 'hello' && typeof d.version === 'string' && d.protocol === BRIDGE_PROTOCOL;
+}
 
 /** sessionStorage: { token, expiresAt, sessionId } de esta pestaña. */
 export const APP_TOKEN_KEY = 'anime-tracker.token';
@@ -66,11 +87,11 @@ export function parseAppSession(raw: unknown, now: number = Date.now()): AppStor
 // ---------------------------------------------------------------- app → extensión
 
 export type AppToExtension =
-  | { source: typeof BRIDGE_FROM_APP; type: 'ping' }
-  | { source: typeof BRIDGE_FROM_APP; type: 'session-linked'; sessionId: string }
-  | { source: typeof BRIDGE_FROM_APP; type: 'session-logout'; sessionId: string | null }
-  | { source: typeof BRIDGE_FROM_APP; type: 'crunchyroll-history'; requestId: string; startPage: number }
-  | { source: typeof BRIDGE_FROM_APP; type: 'dub-info'; requestId: string; items: DubRequestItem[]; allowOpenTab: boolean };
+  | { source: typeof BRIDGE_FROM_APP | typeof BRIDGE_FROM_APP_V2; type: 'ping' }
+  | { source: typeof BRIDGE_FROM_APP_V2; type: 'session-linked'; sessionId: string }
+  | { source: typeof BRIDGE_FROM_APP_V2; type: 'session-logout'; sessionId: string | null }
+  | { source: typeof BRIDGE_FROM_APP_V2; type: 'crunchyroll-history'; requestId: string; startPage: number }
+  | { source: typeof BRIDGE_FROM_APP_V2; type: 'dub-info'; requestId: string; items: DubRequestItem[]; allowOpenTab: boolean };
 
 const isRequestId = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= BRIDGE_LIMITS.maxRequestIdChars && /^[\w-]+$/.test(v);
@@ -106,26 +127,28 @@ function parseDubItem(raw: unknown): DubRequestItem | null {
 export function parseAppMessage(data: unknown): AppToExtension | null {
   if (!data || typeof data !== 'object') return null;
   const o = data as Record<string, unknown>;
-  if (o.source !== BRIDGE_FROM_APP) return null;
+  // Con el source anterior solo se acepta el descubrimiento; lo operativo exige el protocolo 2.
+  if (o.source === BRIDGE_FROM_APP) return o.type === 'ping' ? { source: BRIDGE_FROM_APP, type: 'ping' } : null;
+  if (o.source !== BRIDGE_FROM_APP_V2) return null;
   switch (o.type) {
     case 'ping':
-      return { source: BRIDGE_FROM_APP, type: 'ping' };
+      return { source: BRIDGE_FROM_APP_V2, type: 'ping' };
     case 'session-linked':
-      return isSessionId(o.sessionId) ? { source: BRIDGE_FROM_APP, type: 'session-linked', sessionId: o.sessionId } : null;
+      return isSessionId(o.sessionId) ? { source: BRIDGE_FROM_APP_V2, type: 'session-linked', sessionId: o.sessionId } : null;
     case 'session-logout':
-      return { source: BRIDGE_FROM_APP, type: 'session-logout', sessionId: isSessionId(o.sessionId) ? o.sessionId : null };
+      return { source: BRIDGE_FROM_APP_V2, type: 'session-logout', sessionId: isSessionId(o.sessionId) ? o.sessionId : null };
     case 'crunchyroll-history': {
       if (!isRequestId(o.requestId)) return null;
       const startPage = o.startPage === undefined ? 1 : o.startPage;
       if (!isPositiveInt(startPage) || startPage > BRIDGE_LIMITS.maxHistoryPage) return null;
-      return { source: BRIDGE_FROM_APP, type: 'crunchyroll-history', requestId: o.requestId, startPage };
+      return { source: BRIDGE_FROM_APP_V2, type: 'crunchyroll-history', requestId: o.requestId, startPage };
     }
     case 'dub-info': {
       if (!isRequestId(o.requestId) || !Array.isArray(o.items) || o.items.length > BRIDGE_LIMITS.maxDubItems) return null;
       const items = o.items.map(parseDubItem);
       if (items.some((i) => i === null)) return null;
       return {
-        source: BRIDGE_FROM_APP,
+        source: BRIDGE_FROM_APP_V2,
         type: 'dub-info',
         requestId: o.requestId,
         items: items as DubRequestItem[],
@@ -161,9 +184,9 @@ export type CrunchyrollHistoryResult =
   | { ok: false; error: string; code: 'denied' | 'unavailable' | 'unknown-format' | 'error' };
 
 export type ExtensionToApp =
-  | { source: typeof BRIDGE_FROM_EXT; type: 'hello'; version: string }
-  | ({ source: typeof BRIDGE_FROM_EXT; type: 'crunchyroll-history-result'; requestId: string } & CrunchyrollHistoryResult)
-  | ({ source: typeof BRIDGE_FROM_EXT; type: 'dub-info-result'; requestId: string } & (
+  | { source: typeof BRIDGE_FROM_EXT; type: 'hello'; version: string; protocol: typeof BRIDGE_PROTOCOL }
+  | ({ source: typeof BRIDGE_FROM_EXT_V2; type: 'crunchyroll-history-result'; requestId: string } & CrunchyrollHistoryResult)
+  | ({ source: typeof BRIDGE_FROM_EXT_V2; type: 'dub-info-result'; requestId: string } & (
       | { ok: true; results: Record<number, CrDubResult> }
       | { ok: false; error: string }
     ));

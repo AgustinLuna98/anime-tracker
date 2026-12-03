@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BRIDGE_FROM_APP, BRIDGE_LIMITS, parseAppMessage, parseAppSession } from '../src/index.ts';
+import { BRIDGE_FROM_APP_V2, BRIDGE_LIMITS, parseAppMessage, parseAppSession } from '../src/index.ts';
 
 const NOW = 1_800_000_000_000;
 const session = { token: 'abc.def', expiresAt: NOW + 3_600_000, sessionId: 'sess_12345678' };
@@ -33,10 +33,10 @@ describe('M1 · sesión guardada por la app', () => {
 });
 
 describe('M2 · mensajes de la página hacia la extensión', () => {
-  const msg = (data: Record<string, unknown>) => parseAppMessage({ source: BRIDGE_FROM_APP, ...data });
+  const msg = (data: Record<string, unknown>) => parseAppMessage({ source: BRIDGE_FROM_APP_V2, ...data });
 
   it('acepta los mensajes conocidos', () => {
-    expect(msg({ type: 'ping' })).toEqual({ source: BRIDGE_FROM_APP, type: 'ping' });
+    expect(msg({ type: 'ping' })).toEqual({ source: BRIDGE_FROM_APP_V2, type: 'ping' });
     expect(msg({ type: 'session-linked', sessionId: 'sess_12345678' })).toMatchObject({ type: 'session-linked' });
     expect(msg({ type: 'session-logout' })).toMatchObject({ type: 'session-logout', sessionId: null });
     expect(msg({ type: 'crunchyroll-history', requestId: 'r1' })).toMatchObject({ startPage: 1 });
