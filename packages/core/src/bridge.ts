@@ -35,6 +35,11 @@ export function isCurrentExtensionHello(data: unknown): data is { source: typeof
 export const APP_TOKEN_KEY = 'anime-tracker.token';
 /** localStorage: id opaco de la sesión activa (sin credenciales). Si falta, no hay sesión. */
 export const APP_SESSION_ID_KEY = 'anime-tracker.session-id';
+/**
+ * localStorage: sesión { token, expiresAt, sessionId } con "Recordarme en este dispositivo".
+ * Clave nueva a propósito: la extensión 0.4.0 solo conoce la anterior y no la vincula.
+ */
+export const APP_REMEMBERED_SESSION_KEY = 'anime-tracker.session.v2';
 
 /** Límites de lo que se acepta desde la página. */
 export const BRIDGE_LIMITS = Object.freeze({
