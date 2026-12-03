@@ -2,6 +2,8 @@ import {
   APP_SESSION_ID_KEY,
   APP_TOKEN_KEY,
   BRIDGE_FROM_EXT,
+  BRIDGE_FROM_EXT_V2,
+  BRIDGE_PROTOCOL,
   parseAppMessage,
   parseAppSession,
   type AppStoredSession,
@@ -51,7 +53,33 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
     version: overrides.version ?? browser.runtime.getManifest().version,
     win,
   };
-  const post = (data: Record<string, unknown>) => win.postMessage({ source: BRIDGE_FROM_EXT, ...data }, win.location.origin);
+  // Saludo con el source de descubrimiento (la web distingue el ZIP anterior por `protocol`);
+  // todas las respuestas operativas van con el source del protocolo 2.
+  const hello = () =>
+    win.postMessage({ source: BRIDGE_FROM_EXT, type: 'hello', version: deps.version, protocol: BRIDGE_PROTOCOL }, win.location.origin);
+  const post = (data: Record<string, unknown>) => win.postMessage({ source: BRIDGE_FROM_EXT_V2, ...data }, win.location.origin);
+  /**
+   * Segunda revisión A2: cada pedido de historial lleva su propia confirmación. Solo se
+   * agrupan pedidos idénticos (misma página inicial) mientras uno está en curso: una
+   * confirmación y una sola lectura para todos ellos.
+   */
+  const historyInFlight = new Map<number, Promise<CrunchyrollHistoryResult>>();
+  const readHistory = (startPage: number): Promise<CrunchyrollHistoryResult> => {
+    const running = historyInFlight.get(startPage);
+    if (running) return running;
+    const job = (async (): Promise<CrunchyrollHistoryResult> => {
+      if (!(await deps.consent())) {
+        return { ok: false, error: 'No se permitió leer el historial de Crunchyroll.', code: 'denied' };
+      }
+      try {
+        return (await deps.send({ type: 'crunchyroll-history', startPage })) as CrunchyrollHistoryResult;
+      } catch (err) {
+        return { ok: false, error: (err as Error).message, code: 'error' };
+      }
+    })().finally(() => historyInFlight.delete(startPage));
+    historyInFlight.set(startPage, job);
+    return job;
+  };
   const safeSend = (message: BackgroundMessage) => deps.send(message).catch(() => undefined);
 
   const activeSessionId = (): string | null => {
@@ -98,7 +126,7 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
     switch (msg.type) {
       case 'ping':
         sync();
-        post({ type: 'hello', version: deps.version });
+        hello();
         return;
       case 'session-linked':
         sync();
@@ -107,16 +135,7 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
         await logout(msg.sessionId);
         return;
       case 'crunchyroll-history': {
-        let result: CrunchyrollHistoryResult;
-        if (!(await deps.consent())) {
-          result = { ok: false, error: 'No se permitió leer el historial de Crunchyroll.', code: 'denied' };
-        } else {
-          try {
-            result = (await deps.send({ type: 'crunchyroll-history', startPage: msg.startPage })) as CrunchyrollHistoryResult;
-          } catch (err) {
-            result = { ok: false, error: (err as Error).message, code: 'error' };
-          }
-        }
+        const result = await readHistory(msg.startPage);
         post({ type: 'crunchyroll-history-result', requestId: msg.requestId, ...result });
         return;
       }
@@ -135,7 +154,7 @@ export function startAppBridge(overrides: Partial<BridgeDeps> = {}): () => void 
   win.addEventListener('focus', onFocus);
   win.addEventListener('storage', onStorage);
   win.addEventListener('message', onMessage);
-  post({ type: 'hello', version: deps.version });
+  hello();
 
   return () => {
     win.removeEventListener('focus', onFocus);

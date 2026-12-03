@@ -1,4 +1,4 @@
-import { APP_SESSION_ID_KEY, APP_TOKEN_KEY, BRIDGE_FROM_APP } from '@anime-tracker/core';
+import { APP_SESSION_ID_KEY, APP_TOKEN_KEY, BRIDGE_FROM_APP, BRIDGE_FROM_APP_V2, BRIDGE_FROM_EXT, BRIDGE_FROM_EXT_V2, BRIDGE_PROTOCOL } from '@anime-tracker/core';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { startAppBridge } from '../lib/app-bridge.ts';
@@ -32,8 +32,12 @@ function fakeWindow(url = APP, { top = true } = {}) {
   const fire = async (type: string, event: unknown) => {
     for (const l of listeners.get(type) ?? []) await l(event);
   };
-  const fromPage = (data: Record<string, unknown>, opts: { source?: unknown; origin?: string } = {}) =>
-    fire('message', { source: opts.source ?? win, origin: opts.origin ?? win.location.origin, data: { source: BRIDGE_FROM_APP, ...data } });
+  const fromPage = (data: Record<string, unknown>, opts: { source?: unknown; origin?: string; from?: string } = {}) =>
+    fire('message', {
+      source: opts.source ?? win,
+      origin: opts.origin ?? win.location.origin,
+      data: { source: opts.from ?? BRIDGE_FROM_APP_V2, ...data },
+    });
   const login = (s = session()) => {
     sessionStore.set(APP_TOKEN_KEY, JSON.stringify(s));
     local.set(APP_SESSION_ID_KEY, s.sessionId);
@@ -151,5 +155,64 @@ describe('A3 · la sesión de la app manda', () => {
     send.mockClear();
     await w.fromPage({ type: 'set-token', token: 'robado', expiresAt: Date.now() + 1000 });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('Segunda ronda · protocolo y confirmación por pedido', () => {
+  it('el saludo trae la versión de protocolo y las respuestas usan el source nuevo', async () => {
+    const w = fakeWindow();
+    start(w);
+    expect(w.posted[0]).toEqual({ source: BRIDGE_FROM_EXT, type: 'hello', version: '0.5.0', protocol: BRIDGE_PROTOCOL });
+    await w.fromPage({ type: 'ping' }, { from: BRIDGE_FROM_APP }); // descubrimiento compatible con la web
+    expect(w.posted.at(-1)).toMatchObject({ type: 'hello', protocol: BRIDGE_PROTOCOL });
+    await w.fromPage({ type: 'crunchyroll-history', requestId: 'r1' });
+    expect(w.posted.at(-1)).toMatchObject({ source: BRIDGE_FROM_EXT_V2, type: 'crunchyroll-history-result' });
+  });
+
+  it('los mensajes operativos con el source anterior se ignoran', async () => {
+    const w = fakeWindow();
+    w.login();
+    start(w);
+    send.mockClear();
+    await w.fromPage({ type: 'crunchyroll-history', requestId: 'r1' }, { from: BRIDGE_FROM_APP });
+    await w.fromPage({ type: 'session-logout', sessionId: 'sess_aaaaaaaa' }, { from: BRIDGE_FROM_APP });
+    await w.fromPage({ type: 'dub-info', requestId: 'r2', items: [], allowOpenTab: false }, { from: BRIDGE_FROM_APP });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('una confirmación vale para un solo pedido: páginas distintas preguntan aparte', async () => {
+    const w = fakeWindow();
+    const answers = [true, false];
+    const consent = vi.fn(async () => answers.shift()!);
+    start(w, consent);
+    await Promise.all([
+      w.fromPage({ type: 'crunchyroll-history', requestId: 'a', startPage: 1 }),
+      w.fromPage({ type: 'crunchyroll-history', requestId: 'b', startPage: 51 }),
+    ]);
+    expect(consent).toHaveBeenCalledTimes(2);
+    expect(sent('crunchyroll-history')).toEqual([{ type: 'crunchyroll-history', startPage: 1 }]);
+    const results = w.posted.filter((p) => (p as { type?: string }).type === 'crunchyroll-history-result') as Record<string, unknown>[];
+    expect(results.find((r) => r.requestId === 'a')).toMatchObject({ ok: true });
+    expect(results.find((r) => r.requestId === 'b')).toMatchObject({ ok: false, code: 'denied' });
+  });
+
+  it('pedidos idénticos en curso comparten una confirmación y una sola lectura', async () => {
+    const w = fakeWindow();
+    let release!: (v: boolean) => void;
+    const consent = vi.fn(() => new Promise<boolean>((r) => (release = r)));
+    start(w, consent);
+    const a = w.fromPage({ type: 'crunchyroll-history', requestId: 'a', startPage: 1 });
+    const b = w.fromPage({ type: 'crunchyroll-history', requestId: 'b', startPage: 1 });
+    release(true);
+    await Promise.all([a, b]);
+    expect(consent).toHaveBeenCalledTimes(1);
+    expect(sent('crunchyroll-history')).toHaveLength(1);
+    const ids = w.posted.filter((p) => (p as { type?: string }).type === 'crunchyroll-history-result').map((p) => (p as { requestId: string }).requestId);
+    expect(ids.sort()).toEqual(['a', 'b']);
+    // Terminada esa lectura, un pedido nuevo vuelve a preguntar.
+    const c = w.fromPage({ type: 'crunchyroll-history', requestId: 'c', startPage: 1 });
+    release(false);
+    await c;
+    expect(consent).toHaveBeenCalledTimes(2);
   });
 });

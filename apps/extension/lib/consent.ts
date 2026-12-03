@@ -26,13 +26,19 @@ export interface ConsentOptions {
   onMount?: (root: ShadowRoot) => void;
 }
 
-let open: Promise<boolean> | null = null;
+/** Las preguntas se muestran de a una, en orden; cada una vale para un solo pedido. */
+let queue: Promise<unknown> = Promise.resolve();
 
-/** Pregunta en la página; resuelve true solo con un clic real en "Permitir". Una pregunta a la vez. */
+/** Pregunta en la página; resuelve true solo con un clic real en "Permitir". */
 export function askConsent(opts: ConsentOptions): Promise<boolean> {
-  if (open) return open;
+  const next = queue.then(() => show(opts));
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+function show(opts: ConsentOptions): Promise<boolean> {
   const isTrusted = opts.isTrusted ?? ((e: Event) => e.isTrusted);
-  open = new Promise<boolean>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
@@ -58,7 +64,6 @@ export function askConsent(opts: ConsentOptions): Promise<boolean> {
     const finish = (value: boolean) => {
       clearTimeout(timer);
       host.remove();
-      open = null;
       resolve(value);
     };
     const timer = setTimeout(() => finish(false), opts.timeoutMs ?? 120_000);
@@ -69,5 +74,4 @@ export function askConsent(opts: ConsentOptions): Promise<boolean> {
     (document.body ?? document.documentElement).append(host);
     opts.onMount?.(root);
   });
-  return open;
 }
