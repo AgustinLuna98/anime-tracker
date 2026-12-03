@@ -1,9 +1,22 @@
 import type { TrackEvent } from './messages.ts';
 
+/*
+ * Revisión M1: la credencial de AniList vive en `storage.session`, que el navegador
+ * reserva a contextos de confianza (proceso de fondo y popup; los content scripts
+ * no la ven) y se borra al cerrar el navegador. Se valida al leerla y se elimina
+ * si venció.
+ * Revisión M3: todo lo privado (eventos, pendientes, asociaciones y episodios
+ * procesados) se guarda por cuenta de AniList (`u<viewerId>:...`).
+ * Revisión M11: las escrituras se hacen en orden, una por clave, para que dos
+ * episodios a la vez no se pisen.
+ */
+
 export interface StoredAuth {
   token: string;
   expiresAt: number;
   viewer: { id: number; name: string; avatar: string | null };
+  /** La sesión de la app de la que salió este token (para cerrar y bloquear la correcta). */
+  sessionId: string | null;
 }
 
 export interface Mapping {
@@ -29,81 +42,161 @@ export interface Unmatched {
   at: number;
 }
 
-interface LocalShape {
-  auth?: StoredAuth;
-  mappings?: Record<string, Mapping>;
-  events?: TrackEvent[];
-  unmatched?: Record<string, Unmatched>;
-  /** Episodios ya registrados (fuente:id), para no guardar dos veces. */
-  done?: string[];
+const MAX_SESSION_MS = 366 * 24 * 60 * 60 * 1000;
+
+// ---------------------------------------------------------------- candados
+
+const locks = new Map<string, Promise<unknown>>();
+
+/** Corre `fn` después de lo que ya esté corriendo con la misma clave (en este proceso). */
+export function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  locks.set(key, tail);
+  void tail.then(() => {
+    if (locks.get(key) === tail) locks.delete(key);
+  });
+  return run;
 }
 
-async function get<K extends keyof LocalShape>(key: K): Promise<LocalShape[K]> {
-  const data = (await browser.storage.local.get(key)) as LocalShape;
+// ---------------------------------------------------------------- sesión de AniList
+
+function validAuth(raw: unknown, now = Date.now()): StoredAuth | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const a = raw as Partial<StoredAuth>;
+  if (typeof a.token !== 'string' || a.token.length === 0 || a.token.length > 4096) return null;
+  if (typeof a.expiresAt !== 'number' || !Number.isFinite(a.expiresAt)) return null;
+  if (a.expiresAt <= now || a.expiresAt > now + MAX_SESSION_MS) return null;
+  const v = a.viewer;
+  if (!v || !Number.isInteger(v.id) || v.id <= 0 || typeof v.name !== 'string') return null;
+  return {
+    token: a.token,
+    expiresAt: a.expiresAt,
+    viewer: { id: v.id, name: v.name, avatar: typeof v.avatar === 'string' ? v.avatar : null },
+    sessionId: typeof a.sessionId === 'string' ? a.sessionId : null,
+  };
+}
+
+/** La sesión vigente, o null. Si la guardada venció o es inválida, la borra. */
+export async function getAuth(): Promise<StoredAuth | null> {
+  const { auth } = (await browser.storage.session.get('auth')) as { auth?: unknown };
+  if (auth === undefined) return null;
+  const valid = validAuth(auth);
+  if (!valid) await browser.storage.session.remove('auth');
+  return valid;
+}
+
+export async function setAuth(auth: StoredAuth | undefined): Promise<void> {
+  if (!auth) {
+    await browser.storage.session.remove('auth');
+    return;
+  }
+  if (!validAuth(auth)) throw new Error('Sesión de AniList inválida.');
+  await browser.storage.session.set({ auth });
+}
+
+/**
+ * Desconexión voluntaria desde el popup: ese id de sesión de la app no vuelve a
+ * conectar la extensión. Solo una sesión nueva (iniciar sesión otra vez) la reconecta.
+ * Se guarda en `local` para que dure aunque se cierre el navegador.
+ */
+export async function getBlockedSession(): Promise<string | null> {
+  const { blockedSession } = (await browser.storage.local.get('blockedSession')) as { blockedSession?: unknown };
+  return typeof blockedSession === 'string' ? blockedSession : null;
+}
+
+export async function setBlockedSession(sessionId: string | null): Promise<void> {
+  if (sessionId) await browser.storage.local.set({ blockedSession: sessionId });
+  else await browser.storage.local.remove('blockedSession');
+}
+
+/**
+ * Datos de versiones anteriores, sin dueño comprobable (y el token viejo en `local`):
+ * se borran en vez de asignarlos a la próxima cuenta.
+ */
+export async function dropLegacyData(): Promise<void> {
+  await browser.storage.local.remove(['auth', 'mappings', 'events', 'unmatched', 'done']);
+}
+
+// ---------------------------------------------------------------- datos por cuenta
+
+interface ViewerShape {
+  mappings: Record<string, Mapping>;
+  events: TrackEvent[];
+  unmatched: Record<string, Unmatched>;
+  /** Episodios ya registrados (fuente:id), para no guardar dos veces. */
+  done: string[];
+}
+
+const keyOf = (viewerId: number, field: keyof ViewerShape) => `u${viewerId}:${field}`;
+
+async function read<K extends keyof ViewerShape>(viewerId: number, field: K): Promise<ViewerShape[K] | undefined> {
+  const key = keyOf(viewerId, field);
+  const data = (await browser.storage.local.get(key)) as Record<string, ViewerShape[K] | undefined>;
   return data[key];
 }
 
-async function set<K extends keyof LocalShape>(key: K, value: LocalShape[K]): Promise<void> {
-  await browser.storage.local.set({ [key]: value });
+function update<K extends keyof ViewerShape>(
+  viewerId: number,
+  field: K,
+  fn: (current: ViewerShape[K] | undefined) => ViewerShape[K],
+): Promise<void> {
+  const key = keyOf(viewerId, field);
+  return withLock(`storage:${key}`, async () => {
+    const data = (await browser.storage.local.get(key)) as Record<string, ViewerShape[K] | undefined>;
+    await browser.storage.local.set({ [key]: fn(data[key]) });
+  });
 }
 
-export async function getAuth(): Promise<StoredAuth | null> {
-  const auth = await get('auth');
-  if (!auth || auth.expiresAt <= Date.now()) return null;
-  return auth;
+export async function getMapping(viewerId: number, key: string): Promise<Mapping | null> {
+  return (await read(viewerId, 'mappings'))?.[key] ?? null;
 }
 
-export const setAuth = (auth: StoredAuth | undefined) =>
-  auth ? set('auth', auth) : browser.storage.local.remove('auth');
-
-export async function getMapping(key: string): Promise<Mapping | null> {
-  return (await get('mappings'))?.[key] ?? null;
+export function setMapping(viewerId: number, key: string, mapping: Mapping): Promise<void> {
+  return update(viewerId, 'mappings', (all) => ({ ...(all ?? {}), [key]: mapping }));
 }
 
-export async function setMapping(key: string, mapping: Mapping): Promise<void> {
-  const all = (await get('mappings')) ?? {};
-  all[key] = mapping;
-  await set('mappings', all);
+export async function getEvents(viewerId: number): Promise<TrackEvent[]> {
+  return (await read(viewerId, 'events')) ?? [];
 }
 
-export async function getEvents(): Promise<TrackEvent[]> {
-  return (await get('events')) ?? [];
+export function addEvent(viewerId: number, event: TrackEvent): Promise<void> {
+  return update(viewerId, 'events', (events) => [event, ...(events ?? [])].slice(0, 30));
 }
 
-export async function addEvent(event: TrackEvent): Promise<void> {
-  const events = [event, ...(await getEvents())].slice(0, 30);
-  await set('events', events);
+export async function isDone(viewerId: number, id: string): Promise<boolean> {
+  return ((await read(viewerId, 'done')) ?? []).includes(id);
 }
 
-export async function isDone(id: string): Promise<boolean> {
-  return ((await get('done')) ?? []).includes(id);
+export function markDone(viewerId: number, id: string): Promise<void> {
+  return update(viewerId, 'done', (done) => [id, ...(done ?? []).filter((d) => d !== id)].slice(0, 500));
 }
 
-export async function markDone(id: string): Promise<void> {
-  const done = [id, ...((await get('done')) ?? []).filter((d) => d !== id)].slice(0, 500);
-  await set('done', done);
+export async function getUnmatched(viewerId: number): Promise<Unmatched[]> {
+  return Object.values((await read(viewerId, 'unmatched')) ?? {}).sort((a, b) => b.at - a.at);
 }
 
-export async function getUnmatched(): Promise<Unmatched[]> {
-  return Object.values((await get('unmatched')) ?? {}).sort((a, b) => b.at - a.at);
+export async function getUnmatchedByKey(viewerId: number, key: string): Promise<Unmatched | null> {
+  return (await read(viewerId, 'unmatched'))?.[key] ?? null;
 }
 
-export async function getUnmatchedByKey(key: string): Promise<Unmatched | null> {
-  return (await get('unmatched'))?.[key] ?? null;
+export function putUnmatched(viewerId: number, item: Unmatched): Promise<void> {
+  return update(viewerId, 'unmatched', (all) => {
+    const next = { ...(all ?? {}), [item.key]: item };
+    // Las 20 más recientes alcanzan.
+    const kept = Object.values(next).sort((a, b) => b.at - a.at).slice(0, 20);
+    return Object.fromEntries(kept.map((u) => [u.key, u]));
+  });
 }
 
-export async function putUnmatched(item: Unmatched): Promise<void> {
-  const all = (await get('unmatched')) ?? {};
-  all[item.key] = item;
-  // Las 20 más recientes alcanzan.
-  const kept = Object.values(all).sort((a, b) => b.at - a.at).slice(0, 20);
-  await set('unmatched', Object.fromEntries(kept.map((u) => [u.key, u])));
+export function removeUnmatched(viewerId: number, key: string): Promise<void> {
+  return update(viewerId, 'unmatched', (all) => {
+    const next = { ...(all ?? {}) };
+    delete next[key];
+    return next;
+  });
 }
 
-export async function removeUnmatched(key: string): Promise<void> {
-  const all = (await get('unmatched')) ?? {};
-  delete all[key];
-  await set('unmatched', all);
-}
-
-export const clearMappings = () => browser.storage.local.remove(['mappings', 'unmatched']);
+export const clearMappings = (viewerId: number) =>
+  browser.storage.local.remove([keyOf(viewerId, 'mappings'), keyOf(viewerId, 'unmatched')]);
