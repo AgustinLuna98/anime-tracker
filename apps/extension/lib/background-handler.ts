@@ -14,16 +14,17 @@ import { isAppUrl } from './config.ts';
 import { CrunchyrollError, fetchCrunchyrollHistory } from './crunchyroll-api.ts';
 import { resolveDubInfo } from './crunchyroll-catalog.ts';
 import type { AnimeChoice, BackgroundMessage, SearchResult, Status, WatchedPayload } from './messages.ts';
-import { beginLink, endSession, finishLink, isCurrentLink, onAniListError, SESSION_LOCK } from './session.ts';
+import { endSession, finishLink, isCurrentLink, onAniListError, registerLink, SESSION_LOCK, startVerify } from './session.ts';
 import {
   clearMappings,
   getAuth,
-  getBlockedSession,
+  clearBlockedSessions,
+  getBlockedSessions,
+  isSessionBlocked,
   getEvents,
   getUnmatched,
   getUnmatchedByKey,
   setAuth,
-  setBlockedSession,
   withLock,
 } from './storage.ts';
 import { dismissUnmatched, handleWatched, pickAnime, searchChoices } from './tracker.ts';
@@ -188,16 +189,21 @@ export function parseBackgroundMessage(raw: unknown, from: SenderKind): Backgrou
 async function linkAppSession(
   m: Extract<BackgroundMessage, { type: 'app-session' }>,
 ): Promise<{ ok: boolean; blocked?: boolean; stale?: boolean }> {
-  if ((await getBlockedSession()) === m.sessionId) return { ok: false, blocked: true };
-  const current = await getAuth();
-  if (current?.token === m.token && current.sessionId === m.sessionId) return { ok: true };
-  const mine = beginLink(m.sessionId, m.token);
+  // Tercera revisión A3: la intención se registra al recibir el mensaje, antes de cualquier
+  // lectura del almacenamiento, para que un cierre en cualquier momento la invalide.
+  const mine = registerLink(m.sessionId, m.token);
   try {
+    if (await isSessionBlocked(m.sessionId)) return { ok: false, blocked: true };
+    if (mine.cancelled) return { ok: false, stale: true };
+    const current = await getAuth();
+    if (current?.token === m.token && current.sessionId === m.sessionId) return { ok: true };
+    if (mine.cancelled) return { ok: false, stale: true };
+    startVerify(mine);
     const viewer = await fetchViewer(m.token);
     // Segunda revisión A3: solo guarda si nadie cerró sesión ni empezó otra vinculación mientras tanto.
     return await withLock(SESSION_LOCK, async () => {
       if (!isCurrentLink(mine)) return { ok: false, stale: true };
-      if ((await getBlockedSession()) === m.sessionId) return { ok: false, blocked: true };
+      if (await isSessionBlocked(m.sessionId)) return { ok: false, blocked: true };
       const now = await getAuth();
       // Cambio de cuenta o de token: lo pendiente con el anterior se cancela.
       if (now && now.token !== m.token) abortAniListRequests(now.token);
@@ -208,7 +214,7 @@ async function linkAppSession(
         sessionId: m.sessionId,
       });
       // Iniciaste sesión de nuevo: queda sin efecto la desconexión anterior.
-      await setBlockedSession(null);
+      await clearBlockedSessions();
       return { ok: true };
     });
   } catch (err) {
@@ -252,7 +258,7 @@ async function crunchyrollHistory(startPage: number): Promise<CrunchyrollHistory
 
 async function status(): Promise<Status> {
   const auth = await getAuth();
-  const blocked = (await getBlockedSession()) !== null;
+  const blocked = (await getBlockedSessions()).length > 0;
   // Sin cuenta conectada no se muestra la actividad de nadie.
   if (!auth) return { viewer: null, blocked, events: [], unmatched: [] };
   return { viewer: auth.viewer, blocked, events: await getEvents(auth.viewer.id), unmatched: await getUnmatched(auth.viewer.id) };

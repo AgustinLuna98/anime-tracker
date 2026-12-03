@@ -101,14 +101,35 @@ export async function setAuth(auth: StoredAuth | undefined): Promise<void> {
  * conectar la extensión. Solo una sesión nueva (iniciar sesión otra vez) la reconecta.
  * Se guarda en `local` para que dure aunque se cierre el navegador.
  */
-export async function getBlockedSession(): Promise<string | null> {
-  const { blockedSession } = (await browser.storage.local.get('blockedSession')) as { blockedSession?: unknown };
-  return typeof blockedSession === 'string' ? blockedSession : null;
+export async function getBlockedSessions(): Promise<string[]> {
+  const data = (await browser.storage.local.get(['blockedSessions', 'blockedSession'])) as {
+    blockedSessions?: unknown;
+    blockedSession?: unknown;
+  };
+  const list = Array.isArray(data.blockedSessions) ? data.blockedSessions.filter((s): s is string => typeof s === 'string') : [];
+  // Formato de la segunda ronda (un solo id).
+  if (typeof data.blockedSession === 'string' && !list.includes(data.blockedSession)) list.push(data.blockedSession);
+  return list;
 }
 
-export async function setBlockedSession(sessionId: string | null): Promise<void> {
-  if (sessionId) await browser.storage.local.set({ blockedSession: sessionId });
-  else await browser.storage.local.remove('blockedSession');
+export async function isSessionBlocked(sessionId: string): Promise<boolean> {
+  return (await getBlockedSessions()).includes(sessionId);
+}
+
+/**
+ * Tercera revisión A3: "Desconectar" bloquea la sesión guardada y TODAS las que se
+ * estaban vinculando. Un ingreso nuevo y autorizado (otro id) levanta los bloqueos.
+ */
+export async function blockSessions(sessionIds: (string | null | undefined)[]): Promise<void> {
+  const ids = sessionIds.filter((s): s is string => typeof s === 'string' && s.length > 0);
+  if (ids.length === 0) return;
+  const next = [...new Set([...(await getBlockedSessions()), ...ids])].slice(-20);
+  await browser.storage.local.set({ blockedSessions: next });
+  await browser.storage.local.remove('blockedSession');
+}
+
+export async function clearBlockedSessions(): Promise<void> {
+  await browser.storage.local.remove(['blockedSessions', 'blockedSession']);
 }
 
 /**

@@ -118,7 +118,7 @@ describe('A3 · ciclo de sesión', () => {
     // …solo un login nuevo (otro id de sesión).
     expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-3'), sender.app, ctx)).toEqual({ ok: true });
     expect((await storage.getAuth())?.sessionId).toBe('sess_bbbbbbbb');
-    expect(await storage.getBlockedSession()).toBeNull();
+    expect(await storage.getBlockedSessions()).toEqual([]);
   });
 
   it('cerrar sesión en la app borra la credencial y cancela lo pendiente', async () => {
@@ -226,7 +226,7 @@ describe('Segunda ronda · A3: cierre durante la vinculación', () => {
     release('tok-1');
     expect(await linking).toMatchObject({ ok: false });
     expect(await storage.getAuth()).toBeNull();
-    expect(await storage.getBlockedSession()).toBe('sess_aaaaaaaa');
+    expect(await storage.getBlockedSessions()).toEqual(['sess_aaaaaaaa']);
   });
 
   it('la respuesta de la cuenta anterior, después de vincular la nueva, no la pisa', async () => {
@@ -281,5 +281,58 @@ describe('Segunda ronda · M2: elegir o descartar exige un pendiente de la cuent
   it('el pendiente de otra cuenta no cuenta', async () => {
     await handleMessage(appSession('sess_dddddddd', 'tok-2'), sender.app, ctx);
     expect(await handleMessage({ type: 'pick-anime', key: 'cr:S|1', media: choice }, sender.popup, ctx)).toMatchObject({ ok: false });
+  });
+});
+
+describe('Tercera ronda · A3', () => {
+  it('un cierre que llega antes de que empiece la verificación también invalida la vinculación', async () => {
+    // Los dos mensajes llegan juntos: el cierre se procesa mientras la vinculación
+    // todavía lee el almacenamiento (antes de consultar la identidad).
+    const linking = handleMessage(appSession(), sender.app, ctx);
+    const logout = handleMessage({ type: 'app-logout', sessionId: 'sess_aaaaaaaa' }, sender.app, ctx);
+    await logout;
+    expect(await linking).toMatchObject({ ok: false, stale: true });
+    expect(await storage.getAuth()).toBeNull();
+    expect(api.fetchViewer).not.toHaveBeenCalled(); // ni siquiera llegó a consultar AniList
+  });
+
+  it('"Desconectar" en medio del cambio A→B bloquea las dos y volver a la pestaña no reactiva nada', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx); // cuenta A vinculada
+    let releaseB!: () => void;
+    api.fetchViewer.mockImplementationOnce(() => new Promise((r) => (releaseB = () => r(viewer(2)))));
+    const linkingB = handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalledTimes(2));
+
+    await handleMessage({ type: 'disconnect' }, sender.popup, ctx);
+    releaseB();
+    expect(await linkingB).toMatchObject({ ok: false });
+    expect(await storage.getAuth()).toBeNull();
+    expect((await storage.getBlockedSessions()).sort()).toEqual(['sess_aaaaaaaa', 'sess_bbbbbbbb']);
+
+    // La pestaña de B (y la de A) recuperan el foco y vuelven a mandar su sesión.
+    expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).toEqual({ ok: false, blocked: true });
+    expect(await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx)).toEqual({ ok: false, blocked: true });
+    expect(await storage.getAuth()).toBeNull();
+    expect(await handleMessage({ type: 'get-status' }, sender.popup, ctx)).toMatchObject({ viewer: null, blocked: true });
+
+    // Solo un ingreso nuevo y autorizado vuelve a conectar (y levanta los bloqueos).
+    expect(await handleMessage(appSession('sess_cccccccc', 'tok-3'), sender.app, ctx)).toEqual({ ok: true });
+    expect(await storage.getBlockedSessions()).toEqual([]);
+  });
+
+  it('un pedido bloqueado no invalida otra vinculación legítima en curso', async () => {
+    await storage.blockSessions(['sess_bbbbbbbb']);
+    let releaseC!: () => void;
+    api.fetchViewer.mockImplementationOnce(() => new Promise((r) => (releaseC = () => r(viewer(3)))));
+    const linkingC = handleMessage(appSession('sess_cccccccc', 'tok-3'), sender.app, ctx);
+    await vi.waitFor(() => expect(api.fetchViewer).toHaveBeenCalled());
+    expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).toEqual({ ok: false, blocked: true });
+    releaseC();
+    expect(await linkingC).toEqual({ ok: true });
+  });
+
+  it('lee el bloqueo guardado por la versión anterior', async () => {
+    await fakeBrowser.storage.local.set({ blockedSession: 'sess_viejo00' });
+    expect(await storage.isSessionBlocked('sess_viejo00')).toBe(true);
   });
 });

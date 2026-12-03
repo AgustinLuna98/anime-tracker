@@ -1,6 +1,6 @@
 import { abortAniListRequests, AniListError } from '@anime-tracker/core';
 import { clearCrunchyrollAuth } from './crunchyroll-api.ts';
-import { getAuth, setAuth, setBlockedSession, withLock, type StoredAuth } from './storage.ts';
+import { blockSessions, getAuth, setAuth, withLock, type StoredAuth } from './storage.ts';
 
 /*
  * Revisión A3: un solo lugar para terminar la sesión de AniList en la extensión
@@ -20,21 +20,40 @@ export type EndReason = 'app-logout' | 'disconnect' | 'expired';
 export const SESSION_LOCK = 'session';
 
 let epoch = 0;
-/** Vinculaciones en curso, por época. */
-const linking = new Map<number, { sessionId: string; token: string }>();
 
-/** Empieza una vinculación: invalida las anteriores que sigan en curso. */
-export function beginLink(sessionId: string, token: string): number {
-  const mine = ++epoch;
-  linking.set(mine, { sessionId, token });
-  return mine;
+export interface LinkIntent {
+  sessionId: string;
+  token: string;
+  /** Un cierre o "Desconectar" la alcanzó: no puede guardar nada. */
+  cancelled: boolean;
+  /** Época tomada al empezar a verificar la identidad (-1: todavía no empezó). */
+  epoch: number;
 }
 
-/** La vinculación sigue vigente (nadie cerró ni empezó otra). Llamar bajo SESSION_LOCK. */
-export const isCurrentLink = (mine: number) => mine === epoch;
+/** Vinculaciones registradas y todavía no terminadas. */
+const linking = new Set<LinkIntent>();
 
-export function finishLink(mine: number): void {
-  linking.delete(mine);
+/**
+ * Tercera revisión A3: registra la intención de vincular. Es SINCRÓNICA y se llama
+ * apenas llega el mensaje, antes de cualquier lectura del almacenamiento: así un
+ * cierre la ve siempre, aunque llegue antes de que empiece la verificación.
+ */
+export function registerLink(sessionId: string, token: string): LinkIntent {
+  const link: LinkIntent = { sessionId, token, cancelled: false, epoch: -1 };
+  linking.add(link);
+  return link;
+}
+
+/** Empieza a verificar la identidad: invalida las verificaciones anteriores (gana la última). */
+export function startVerify(link: LinkIntent): void {
+  link.epoch = ++epoch;
+}
+
+/** Puede guardar: nadie la canceló ni empezó otra verificación después. Llamar bajo SESSION_LOCK. */
+export const isCurrentLink = (link: LinkIntent) => !link.cancelled && link.epoch === epoch;
+
+export function finishLink(link: LinkIntent): void {
+  linking.delete(link);
 }
 
 /** Solo para tests. */
@@ -55,20 +74,24 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
       (match.token === undefined || s.token === match.token) &&
       (!match.sessionId || !s.sessionId || s.sessionId === match.sessionId);
     const currentMatches = current !== null && matches(current);
-    const pending = [...linking.values()].filter(matches);
+    const pending = [...linking].filter(matches);
 
     if (!currentMatches && pending.length === 0) {
       if (reason === 'disconnect') await clearCrunchyrollAuth();
       return false;
     }
-    epoch++; // las vinculaciones en curso ya no pueden guardar nada
-    for (const link of pending) abortAniListRequests(link.token);
+    epoch++; // ninguna verificación en curso puede guardar
+    for (const link of pending) {
+      link.cancelled = true; // ni siquiera las que todavía no empezaron a verificar
+      abortAniListRequests(link.token);
+    }
     if (currentMatches) {
       await setAuth(undefined);
       abortAniListRequests(current.token);
     }
     if (reason === 'disconnect') {
-      await setBlockedSession(currentMatches ? current.sessionId : (pending.at(-1)?.sessionId ?? null));
+      // La sesión guardada y todas las que se estaban vinculando (p. ej. un cambio de cuenta A→B).
+      await blockSessions([currentMatches ? current.sessionId : null, ...pending.map((l) => l.sessionId)]);
       await clearCrunchyrollAuth();
     }
     return true;
