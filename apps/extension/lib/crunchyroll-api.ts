@@ -60,6 +60,7 @@ async function restore() {
 /** Borra el token de Crunchyroll (al vencer, al desconectar o si lo rechaza). */
 export async function clearCrunchyrollAuth(): Promise<void> {
   auth = null;
+  clearTimeout(expiryTimer);
   try {
     await browser.storage.session.remove('crAuth');
   } catch {
@@ -79,8 +80,9 @@ export interface CapturedRequest {
 export function captureFromRequest(details: CapturedRequest): boolean {
   // Solo pedidos de una pestaña (los nuestros, desde el fondo, tienen tabId -1) hechos por crunchyroll.com.
   if (details.tabId === undefined || details.tabId < 0) return false;
+  // Segunda revisión M4: sin un iniciador identificable (o de otro origen) no se toma nada.
   const from = details.initiator ?? (details.originUrl ? new URL(details.originUrl).origin : undefined);
-  if (from !== undefined && from !== CR_ORIGIN) return false;
+  if (from !== CR_ORIGIN) return false;
   const header = details.requestHeaders?.find((h) => h.name.toLowerCase() === 'authorization')?.value;
   if (!header?.startsWith('Bearer ') || header.length > 8192) return false;
   const token = header.slice(7);
@@ -89,13 +91,34 @@ export function captureFromRequest(details: CapturedRequest): boolean {
   const accountId = fromPath ?? (auth?.token === token ? auth.accountId : null);
   auth = { token, capturedAt: Date.now(), accountId };
   void persist();
+  scheduleExpiry(auth);
   for (const resolve of waiters) resolve();
   waiters.clear();
   return true;
 }
 
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Borra el token apenas vence (no solo cuando alguien lo consulta). */
+function scheduleExpiry(captured: CrAuth): void {
+  clearTimeout(expiryTimer);
+  const wait = Math.max(0, captured.capturedAt + TOKEN_MAX_AGE_MS - Date.now());
+  expiryTimer = setTimeout(() => {
+    if (auth === captured || auth?.token === captured.token) void clearCrunchyrollAuth();
+  }, wait);
+}
+
+/** Al arrancar (o despertar) el proceso de fondo: un token guardado vencido se borra; uno vigente se programa. */
+export async function cleanupExpiredCrunchyrollAuth(): Promise<void> {
+  await restore();
+  if (!auth) return;
+  if (isFresh(auth)) scheduleExpiry(auth);
+  else await clearCrunchyrollAuth();
+}
+
 /** Hay que llamarlo al arrancar el service worker (en el primer tick). */
 export function startCrunchyrollTokenCapture(): void {
+  void cleanupExpiredCrunchyrollAuth();
   const listener = (details: CapturedRequest) => {
     captureFromRequest(details);
     return undefined;

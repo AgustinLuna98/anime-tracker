@@ -120,3 +120,37 @@ describe('M4 · captura del token de Crunchyroll', () => {
     expect(await fakeBrowser.storage.session.get('crAuth')).toEqual({});
   });
 });
+
+describe('Segunda ronda · M4', () => {
+  const base = {
+    url: `https://www.crunchyroll.com/content/v2/${ACCOUNT}/watch-history`,
+    tabId: 5,
+    requestHeaders: [{ name: 'Authorization', value: 'Bearer x' }],
+  };
+
+  it('sin un iniciador identificable no toma el token', () => {
+    expect(cr.captureFromRequest({ ...base })).toBe(false);
+    expect(cr.captureFromRequest({ ...base, originUrl: 'https://www.crunchyroll.com/watch/G1' })).toBe(true);
+  });
+
+  it('el token se borra solo al vencer, sin que nadie lo consulte', async () => {
+    vi.useFakeTimers();
+    try {
+      cr.captureFromRequest({ ...base, initiator: 'https://www.crunchyroll.com' });
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await fakeBrowser.storage.session.get('crAuth')).crAuth).toMatchObject({ token: 'x' });
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      expect(await fakeBrowser.storage.session.get('crAuth')).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('al arrancar, un token guardado vencido se borra', async () => {
+    await fakeBrowser.storage.session.set({ crAuth: { token: 'viejo', capturedAt: Date.now() - 10 * 60_000, accountId: null } });
+    vi.resetModules();
+    cr = await import('../lib/crunchyroll-api.ts');
+    await cr.cleanupExpiredCrunchyrollAuth();
+    expect(await fakeBrowser.storage.session.get('crAuth')).toEqual({});
+  });
+});
