@@ -8,6 +8,7 @@ import {
   createStorageRateState,
   filterPendingSaves,
   isAniListAbort,
+  onAniListUnauthorized,
   onRateLimitPause,
   resetAniListClientForTests,
   saveEntries,
@@ -247,5 +248,59 @@ describe('M6 · saveEntries ante fallas compartidas', () => {
       [3, { mediaId: 3, status: 'COMPLETED', progress: 2 }],
     ]);
     expect(filterPendingSaves(pending, existing).map((p) => p.mediaId)).toEqual([4]);
+  });
+});
+
+describe('M1 · 401 en cualquier consulta', () => {
+  const unauthorized = (status: number, gqlStatus = 401) =>
+    new Response(JSON.stringify({ data: null, errors: [{ message: 'Invalid token', status: gqlStatus }] }), { status });
+
+  it('avisa con el token tanto por HTTP 401 como por un 401 informado por GraphQL', async () => {
+    const seen: string[] = [];
+    const off = onAniListUnauthorized((t) => seen.push(t));
+    fetchMock.mockResolvedValueOnce(unauthorized(401)).mockResolvedValueOnce(unauthorized(200));
+    const a = anilistRequest('{a}', {}, 'tok-a');
+    const aDone = expect(a).rejects.toMatchObject({ code: 'auth' });
+    await vi.advanceTimersByTimeAsync(10);
+    await aDone;
+    const b = anilistRequest('{b}', {}, 'tok-b');
+    const bDone = expect(b).rejects.toMatchObject({ status: 401 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await bDone;
+    expect(seen).toEqual(['tok-a', 'tok-b']);
+    off();
+  });
+
+  it('la opción onUnauthorized del cliente también se llama; sin token o con otro error, no', async () => {
+    const onUnauthorized = vi.fn();
+    const client = createAniListClient({ onUnauthorized });
+    fetchMock
+      .mockResolvedValueOnce(unauthorized(401))
+      .mockResolvedValueOnce(unauthorized(401))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ errors: [{ message: 'validation', status: 400 }] }), { status: 400 }));
+    await expect(client.request('{a}', {}, 'tok')).rejects.toBeInstanceOf(AniListError);
+    const anon = client.request('{b}');
+    const anonDone = expect(anon).rejects.toBeInstanceOf(AniListError);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await anonDone;
+    const bad = client.request('{c}', {}, 'tok');
+    const badDone = expect(bad).rejects.toMatchObject({ code: 'graphql' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await badDone;
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).toHaveBeenCalledWith('tok');
+  });
+
+  it('un listener que falla no cambia el error ni impide avisar a los demás', async () => {
+    const other = vi.fn();
+    const off1 = onAniListUnauthorized(() => {
+      throw new Error('boom');
+    });
+    const off2 = onAniListUnauthorized(other);
+    fetchMock.mockResolvedValueOnce(unauthorized(401));
+    await expect(anilistRequest('{a}', {}, 'tok')).rejects.toMatchObject({ code: 'auth' });
+    expect(other).toHaveBeenCalledWith('tok');
+    off1();
+    off2();
   });
 });

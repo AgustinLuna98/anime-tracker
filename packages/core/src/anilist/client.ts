@@ -206,6 +206,11 @@ export interface AniListClientOptions {
   shared?: SharedRateState;
   minIntervalMs?: number;
   timeoutMs?: number;
+  /**
+   * Se llama cuando una consulta hecha CON token recibe 401 (por HTTP o informado
+   * por GraphQL): el token ya no sirve. Quien lo use coteja el token y cierra esa sesión.
+   */
+  onUnauthorized?: (token: string) => void;
 }
 
 export interface RequestOptions {
@@ -229,6 +234,18 @@ export function onRateLimitPause(listener: PauseListener): () => void {
 
 function notifyPause(pause: RateLimitPause | null) {
   for (const l of pauseListeners) l(pause);
+}
+
+type UnauthorizedListener = (token: string) => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+/**
+ * Avisa cuando una consulta con token recibe 401 (HTTP o GraphQL), sea cual sea la
+ * función de core que la hizo. Devuelve la función para desuscribirse.
+ */
+export function onAniListUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
 }
 
 const aborted = (message = 'Se canceló la consulta a AniList.') => new AniListError(message, 0, 'aborted');
@@ -273,6 +290,15 @@ export function createAniListClient(options: AniListClientOptions = {}): AniList
   const shared = options.shared ?? createMemoryRateState();
   const minInterval = options.minIntervalMs ?? MIN_INTERVAL_MS;
   const defaultTimeout = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const notifyUnauthorized = (token: string) => {
+    for (const l of [options.onUnauthorized, ...unauthorizedListeners]) {
+      try {
+        l?.(token);
+      } catch {
+        /* un listener que falla no debe cambiar el error de la consulta */
+      }
+    }
+  };
   const active = new Set<{ token: string | null; ctl: AbortController }>();
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -388,6 +414,7 @@ export function createAniListClient(options: AniListClientOptions = {}): AniList
             const errors = body?.errors ?? [];
             const message = errors.map((e) => e.message).join('; ') || `HTTP ${res.status}`;
             const status = errors[0]?.status ?? res.status;
+            if (token && (res.status === 401 || errors.some((e) => e.status === 401))) notifyUnauthorized(token);
             throw new AniListError(message, status, codeForStatus(status === 200 ? res.status : status), {
               errors,
               data: body?.data ?? null,
@@ -450,6 +477,7 @@ export function resetAniListClientForTests(): void {
   client.dispose();
   client = createAniListClient();
   pauseListeners.clear();
+  unauthorizedListeners.clear();
 }
 
 export function anilistRequest<T>(
