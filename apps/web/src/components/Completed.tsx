@@ -1,6 +1,7 @@
 import { displayTitle, fetchCompleted } from '@anime-tracker/core';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from '../session.tsx';
+import { providerLink } from '../providerLink.ts';
 
 export default function Completed() {
   const { token, viewer } = useSession();
@@ -24,7 +25,7 @@ export default function Completed() {
       </h2>
       <div className="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7">
         {query.data.map(({ id, media, progress }) => (
-          <a key={id} href={media.siteUrl ?? undefined} target="_blank" rel="noreferrer" className="group">
+          <a key={id} href={providerLink(media.siteUrl, 'AniList')?.href} target="_blank" rel="noreferrer" className="group">
             <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-surface">
               {media.coverImage.large && (
                 <img src={media.coverImage.large} alt="" loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />

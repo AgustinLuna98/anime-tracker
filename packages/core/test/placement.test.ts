@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { episodeName, findEpisodeByTitle, placeEpisode, type Media } from '../src/index.ts';
-import { makeMedia } from './fixtures.ts';
+import { makeMedia, type MediaOverrides } from './fixtures.ts';
 
 const eps = (...titles: string[]) => titles.map((title) => ({ title, thumbnail: null, url: null, site: 'Crunchyroll' }));
 
 /** Una cadena de temporadas unidas por SEQUEL/PREQUEL, como en AniList. */
-function chain(...seasons: Partial<Media>[]): Media[] {
+function chain(...seasons: MediaOverrides[]): Media[] {
   const list = seasons.map((s, i) => makeMedia({ id: 100 + i, ...s }));
   list.forEach((m, i) => {
     const edges = [];

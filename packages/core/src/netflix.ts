@@ -1,4 +1,4 @@
-import { parseCsv } from './csv.ts';
+import { CSV_LIMITS, CsvError, parseCsv, type CsvLimits } from './csv.ts';
 import { parseEpisodeNumber } from './episodes.ts';
 import { normalizeTitle } from './matching.ts';
 import type { WatchGroup } from './watch.ts';
@@ -65,7 +65,10 @@ function detectDateOrder(values: string[], fallback: DateOrder): DateOrder {
 
 function parseDate(value: string, order: DateOrder): Date | null {
   const v = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(v)) {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  if (iso) {
+    // Validamos día y mes a mano: `new Date('2025-02-30')` no siempre da error.
+    if (!validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))) return null;
     const d = new Date(v);
     return Number.isNaN(d.getTime()) ? null : d;
   }
@@ -76,12 +79,26 @@ function parseDate(value: string, order: DateOrder): Date | null {
   let year = Number(m[3]);
   if (year < 100) year += 2000;
   const [day, month] = order === 'dmy' ? [a, b] : [b, a];
-  const d = new Date(year, month - 1, day);
-  return Number.isNaN(d.getTime()) ? null : d;
+  // Un mes 13 o un 31 de febrero no existen: no los pasamos al mes o al año siguiente.
+  if (!validDate(year, month, day)) return null;
+  return new Date(year, month - 1, day);
 }
 
-export function parseNetflixCsv(text: string): NetflixRow[] {
-  const rows = parseCsv(text);
+/** El día existe en ese mes y año (sin desbordes de `Date`). */
+function validDate(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1) return false;
+  const d = new Date(year, month - 1, day);
+  return d.getFullYear() === year && d.getMonth() === month - 1 && d.getDate() === day;
+}
+
+/**
+ * Lee el CSV del historial de Netflix. Lanza `CsvError` si pasa los límites o si
+ * no parece un historial de Netflix (sin columna Title/Título ni fechas). Un archivo
+ * vacío devuelve [].
+ */
+export function parseNetflixCsv(text: string, limits: CsvLimits = CSV_LIMITS): NetflixRow[] {
+  const rows = parseCsv(text, limits);
   if (!rows.length) return [];
 
   const header = rows[0]!.map((h) => normalizeTitle(h));
@@ -98,12 +115,19 @@ export function parseNetflixCsv(text: string): NetflixRow[] {
     spanish ? 'dmy' : 'mdy',
   );
 
-  return data
+  const parsed = data
     .map((r) => ({
       title: (r[titleCol] ?? '').trim(),
       date: parseDate(r[dateCol] ?? '', order),
     }))
     .filter((r) => r.title.length > 0);
+
+  // Sin encabezado, aceptamos el archivo solo si la mayoría de las filas trae una fecha válida.
+  if (!hasHeader) {
+    const dated = parsed.filter((r) => r.date !== null).length;
+    if (parsed.length === 0 || dated < parsed.length / 2) throw new CsvError('not-netflix', limits);
+  }
+  return parsed;
 }
 
 export function groupNetflixHistory(rows: NetflixRow[]): NetflixGroup[] {

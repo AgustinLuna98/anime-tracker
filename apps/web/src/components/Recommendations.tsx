@@ -9,7 +9,7 @@ import {
   type RecItem,
 } from '@anime-tracker/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { requestDubInfo, supportsDubInfo, useExtension } from '../extension.ts';
+import { requestDubInfo, useExtension } from '../extension.ts';
 import { plural } from '../format.ts';
 import {
   allItems,
@@ -43,7 +43,7 @@ export default function Recommendations() {
   const { token, viewer } = useSession();
   const recs = useRecommendations(token, viewer.id);
   const extension = useExtension();
-  const dubCapable = supportsDubInfo(extension.version);
+  const dubCapable = extension.status === 'ready';
   const [filters, setFilters] = useState<RecFilters>(readFilters);
   const [crunchyroll, setCrunchyroll] = useState<Record<number, CrDubResult>>({});
   const [checking, setChecking] = useState(false);

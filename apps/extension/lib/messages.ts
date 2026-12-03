@@ -1,4 +1,4 @@
-import type { DubRequestItem, WatchGroup } from '@anime-tracker/core';
+import type { CrunchyrollHistoryResult, DubRequestItem } from '@anime-tracker/core';
 import type { Unmatched } from './storage.ts';
 
 export type WatchedPayload =
@@ -16,12 +16,17 @@ export type WatchedPayload =
       episode: number | null;
     };
 
+/**
+ * Mensajes al proceso de fondo. Cada uno solo se acepta desde ciertos contextos
+ * (ver `ALLOWED_BY_SENDER` en background-handler.ts, revisión M2).
+ */
 export type BackgroundMessage =
-  | { type: 'set-token'; token: string; expiresAt: number }
+  | { type: 'app-session'; token: string; expiresAt: number; sessionId: string }
+  | { type: 'app-logout'; sessionId: string | null }
   | { type: 'get-status' }
   | { type: 'disconnect' }
   | { type: 'reset-mappings' }
-  | { type: 'crunchyroll-history' }
+  | { type: 'crunchyroll-history'; startPage: number }
   | { type: 'dub-info'; items: DubRequestItem[]; allowOpenTab: boolean }
   | { type: 'episode-watched'; payload: WatchedPayload }
   | { type: 'search-anime'; query: string }
@@ -66,8 +71,10 @@ export interface TrackResult {
 
 export interface Status {
   viewer: { id: number; name: string; avatar: string | null } | null;
+  /** Desconectaste la extensión: la sesión actual de la app no la vuelve a conectar. */
+  blocked: boolean;
   events: TrackEvent[];
   unmatched: Unmatched[];
 }
 
-export type HistoryResult = { ok: true; groups: WatchGroup[]; total: number } | { ok: false; error: string };
+export type HistoryResult = CrunchyrollHistoryResult;

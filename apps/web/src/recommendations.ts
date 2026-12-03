@@ -20,6 +20,7 @@ import {
   type TasteProfile,
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
+import { providerLink } from './providerLink.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -344,5 +345,10 @@ export function toDubRequest(item: RecItem): DubRequestItem {
 }
 
 export function crunchyrollLink(item: RecItem): string | undefined {
-  return item.media.externalLinks?.find((l) => l.site === 'Crunchyroll')?.url;
+  for (const link of item.media.externalLinks ?? []) {
+    if (link.site !== 'Crunchyroll') continue;
+    const url = providerLink(link.url, 'Crunchyroll');
+    if (url) return url.href;
+  }
+  return undefined;
 }

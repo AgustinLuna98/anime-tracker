@@ -1,15 +1,16 @@
 {
   "name": "extension",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
-    "zip": "wxt zip",
+    "zip": "wxt zip && node scripts/check-manifest.mjs",
     "test": "vitest run",
     "typecheck": "wxt prepare && tsc --noEmit",
-    "postinstall": "wxt prepare"
+    "postinstall": "wxt prepare",
+    "check:manifest": "node scripts/check-manifest.mjs"
   },
   "dependencies": {
     "@anime-tracker/core": "workspace:*",

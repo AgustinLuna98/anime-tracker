@@ -9,6 +9,11 @@ export interface WatchGroup {
   /** Episodios vistos estimados. */
   watched: number;
   lastWatched: Date | null;
+  /**
+   * Solo Crunchyroll: identidad de cada episodio visto ("n12" o "id…"), para unir
+   * lecturas parciales sin duplicar (ver `mergeCrunchyrollGroups`).
+   */
+  episodeKeys?: string[];
 }
 
 /** Los mensajes de la extensión pasan por JSON: las fechas llegan como texto. */

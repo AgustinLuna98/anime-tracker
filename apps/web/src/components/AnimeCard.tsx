@@ -1,6 +1,7 @@
 import { displayTitle, findStreamingEpisode, releasedEpisodes, type MediaListEntry, type ProgressUpdate } from '@anime-tracker/core';
 import { useState } from 'react';
 import { plural, timeUntil } from '../format.ts';
+import { providerLink } from '../providerLink.ts';
 import ProgressBar from './ProgressBar.tsx';
 import ProgressEditor from './ProgressEditor.tsx';
 
@@ -23,6 +24,7 @@ export default function AnimeCard({
   const released = releasedEpisodes(media);
   const nextNumber = progress + 1;
   const next = findStreamingEpisode(media.streamingEpisodes, nextNumber);
+  const episodeUrl = providerLink(next?.url, next?.site);
   const current = progress > 0 ? findStreamingEpisode(media.streamingEpisodes, progress) : null;
   const image = next?.thumbnail ?? current?.thumbnail ?? media.bannerImage ?? media.coverImage.extraLarge;
   const caughtUp = released !== null && progress >= released && media.nextAiringEpisode !== null;
@@ -118,14 +120,14 @@ export default function AnimeCard({
           >
             {saving ? 'Guardando…' : `Vi el ep ${nextNumber}`}
           </button>
-          {next?.url && !finished && (
+          {episodeUrl && !finished && (
             <a
-              href={next.url}
+              href={episodeUrl.href}
               target="_blank"
               rel="noreferrer"
               className="bg-accent-gradient rounded-xl px-4 py-2 text-sm font-medium text-white"
             >
-              Ver
+              Ver en {episodeUrl.hostname.replace(/^www\./, '')}
             </a>
           )}
         </div>

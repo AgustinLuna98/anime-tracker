@@ -23,10 +23,18 @@ vi.mock('@anime-tracker/core', async (importOriginal) => ({
 vi.mock('../lib/crunchyroll-api.ts', () => ({
   fetchCrunchyrollEpisode: api.fetchCrunchyrollEpisode,
   fetchCrunchyrollSeasonStart: api.fetchCrunchyrollSeasonStart,
+  clearCrunchyrollAuth: vi.fn(async () => undefined),
 }));
 
-const { handleWatched, pickAnime, dismissUnmatched, searchChoices } = await import('../lib/tracker.ts');
-const { getEvents, getMapping, getUnmatched, setAuth, setMapping } = await import('../lib/storage.ts');
+const { handleWatched, pickAnime, dismissUnmatched, searchChoices, resetTrackerForTests } = await import('../lib/tracker.ts');
+const storage = await import('../lib/storage.ts');
+const { setAuth } = storage;
+/** La cuenta conectada en estos tests. */
+const V = 9;
+const getEvents = () => storage.getEvents(V);
+const getMapping = (key: string) => storage.getMapping(V, key);
+const getUnmatched = () => storage.getUnmatched(V);
+const setMapping = (key: string, m: Parameters<typeof storage.setMapping>[2]) => storage.setMapping(V, key, m);
 
 function media(id: number, romaji: string, episodes: number | null): Media {
   return {
@@ -51,7 +59,8 @@ const netflix = (show: string, episode: number, videoId = `v${episode}`) =>
 beforeEach(async () => {
   fakeBrowser.reset();
   vi.clearAllMocks();
-  await setAuth({ token: 't', expiresAt: Date.now() + 1e9, viewer: { id: 9, name: 'Agus', avatar: null } });
+  resetTrackerForTests();
+  await setAuth({ token: 't', expiresAt: Date.now() + 1e9, viewer: { id: 9, name: 'Agus', avatar: null }, sessionId: 'sess_test_1' });
   api.saveEntry.mockResolvedValue({});
   api.fetchListEntry.mockResolvedValue(null);
 });
@@ -269,5 +278,77 @@ describe('elegir a mano un anime no encontrado', () => {
       { id: 7, title: 'Kōri no Jōheki', subtitle: 'The Ramparts of Ice', format: 'TV', year: 2023, episodes: 12, cover: 'cover.jpg', siteUrl: 'https://anilist.co/anime/7' },
     ]);
     expect(api.searchAnime).toHaveBeenCalledWith('ramparts of ice', 't', 8);
+  });
+});
+
+describe('revisión etapa 1', () => {
+  it('M8 · un error temporal de AniList no se guarda como "no encontrado" y se reintenta', async () => {
+    api.searchAnime.mockRejectedValueOnce(new Error('AniList está limitando las consultas'));
+    const first = await handleWatched(netflix('Frieren', 1));
+    expect(first).toMatchObject({ ok: false });
+    expect(first.unmatched).toBeUndefined();
+    expect(await getMapping('netflix:frieren|1')).toBeNull();
+    expect(await getUnmatched()).toEqual([]);
+
+    // Durante la espera no vuelve a buscar…
+    expect((await handleWatched(netflix('Frieren', 2))).ok).toBe(false);
+    expect(api.searchAnime).toHaveBeenCalledTimes(1);
+
+    // …y pasada la espera, con AniList bien, lo encuentra y marca.
+    const later = Date.now() + 2 * 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    api.searchAnime.mockResolvedValue([media(1, 'Frieren', 28)]);
+    expect(await handleWatched(netflix('Frieren', 3))).toMatchObject({ ok: true });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 1, progress: 3, status: 'CURRENT' });
+    vi.restoreAllMocks();
+  });
+
+  it('M11 · dos episodios a la vez no hacen retroceder el progreso y quedan los dos registros', async () => {
+    api.searchAnime.mockResolvedValue([media(1, 'Frieren', 28)]);
+    await setMapping('netflix:frieren|1', { mediaId: 1, title: 'Frieren', episodes: 28, siteUrl: null, cover: null });
+    let progress = 0;
+    api.fetchListEntry.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      return { mediaId: 1, status: 'CURRENT', progress };
+    });
+    api.saveEntry.mockImplementation(async (_t: string, input: { progress: number }) => {
+      await new Promise((r) => setTimeout(r, 5));
+      progress = input.progress;
+      return input;
+    });
+    // El 8 llega primero, el 7 inmediatamente después (otra pestaña).
+    await Promise.all([handleWatched(netflix('Frieren', 8)), handleWatched(netflix('Frieren', 7))]);
+    expect(progress).toBe(8);
+    expect(api.saveEntry).toHaveBeenCalledTimes(1);
+    expect((await getEvents()).map((e) => e.episode).sort()).toEqual([7, 8]);
+  });
+
+  it('M3 · el mismo episodio con dos cuentas se registra en cada una', async () => {
+    api.searchAnime.mockResolvedValue([media(1, 'Frieren', 28)]);
+    await handleWatched(netflix('Frieren', 4));
+    await setAuth({ token: 't2', expiresAt: Date.now() + 1e9, viewer: { id: 10, name: 'Otra', avatar: null }, sessionId: 'sess_test_2' });
+    expect(await handleWatched(netflix('Frieren', 4))).toMatchObject({ ok: true });
+    expect(api.saveEntry).toHaveBeenLastCalledWith('t2', { mediaId: 1, progress: 4, status: 'CURRENT' });
+    expect(await storage.getEvents(10)).toHaveLength(1);
+    expect(await storage.getEvents(V)).toHaveLength(1);
+  });
+
+  it('A3 · si se cierra la sesión mientras se lee el progreso, no sale el guardado', async () => {
+    await setMapping('netflix:frieren|1', { mediaId: 1, title: 'Frieren', episodes: 28, siteUrl: null, cover: null });
+    api.fetchListEntry.mockImplementation(async () => {
+      await setAuth(undefined); // cerraste sesión en la app justo ahora
+      return null;
+    });
+    const r = await handleWatched(netflix('Frieren', 5));
+    expect(r.silent).toBe(true);
+    expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+
+  it('A3 · si AniList rechaza el token, la extensión deja de usarlo', async () => {
+    const { AniListError } = await import('@anime-tracker/core');
+    await setMapping('netflix:frieren|1', { mediaId: 1, title: 'Frieren', episodes: 28, siteUrl: null, cover: null });
+    api.fetchListEntry.mockRejectedValue(new AniListError('Invalid token', 401));
+    expect((await handleWatched(netflix('Frieren', 6))).ok).toBe(false);
+    expect(await storage.getAuth()).toBeNull();
   });
 });

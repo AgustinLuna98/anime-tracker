@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "vitest run",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
@@ -21,10 +22,12 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "6.3.0",
+    "happy-dom": "21.0.4",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.4.0",
     "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
     "workbox-window": "^7.4.1"
   }
 }

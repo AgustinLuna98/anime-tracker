@@ -1,6 +1,7 @@
 import {
   buildImportCandidates,
   displayTitle,
+  isAniListAbort,
   fetchListEntry,
   fetchMedia,
   fetchMediaWithEpisodes,
@@ -13,6 +14,7 @@ import {
 } from '@anime-tracker/core';
 import type { AnimeChoice, TrackEvent, TrackResult, WatchedPayload } from './messages.ts';
 import { fetchCrunchyrollEpisode, fetchCrunchyrollSeasonStart } from './crunchyroll-api.ts';
+import { onAniListError, stillActive } from './session.ts';
 import {
   addEvent,
   getAuth,
@@ -23,11 +25,35 @@ import {
   putUnmatched,
   removeUnmatched,
   setMapping,
+  withLock,
   type Mapping,
   type StoredAuth,
 } from './storage.ts';
 
 const NOT_ANIME = -1;
+
+/*
+ * Revisión M3: todo lo que se guarda va a la cuenta de AniList conectada (auth.viewer.id).
+ * Revisión M11: los episodios de una misma cuenta se procesan de a uno (leer progreso y
+ * guardar quedan juntos), así dos pestañas no hacen retroceder el progreso.
+ * Revisión A3: antes de guardar se confirma que la sesión siga siendo la misma; si se
+ * cerró en el medio, no sale ninguna mutación con la credencial anterior.
+ * Revisión M8: si la búsqueda falló por un problema temporal de AniList, NO se guarda
+ * como "no encontrado": se reintenta más tarde (con espera creciente).
+ */
+
+/** Una sesión que se cerró en el medio: se corta sin avisar ni registrar. */
+class SessionChanged extends Error {}
+
+/** Búsquedas que fallaron por un problema temporal: no reintentar antes de `at`. */
+const searchRetry = new Map<string, { at: number; failures: number }>();
+const RETRY_STEPS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+
+/** Solo para tests. */
+export function resetTrackerForTests(): void {
+  searchRetry.clear();
+  episodeCache.clear();
+}
 
 interface Resolved {
   doneKey: string;
@@ -82,21 +108,40 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
   };
 }
 
-async function findMapping(r: Resolved, token: string): Promise<Mapping | null> {
-  const saved = await getMapping(r.mappingKey);
-  if (saved) return saved.mediaId === NOT_ANIME ? null : saved;
+/** El resultado de buscar la serie: la asociación, "no está" (para elegir a mano) o "falló, reintentar". */
+type Found = { kind: 'mapping'; mapping: Mapping } | { kind: 'not-found' } | { kind: 'retry-later'; message: string };
+
+async function findMapping(r: Resolved, auth: StoredAuth): Promise<Found> {
+  const viewerId = auth.viewer.id;
+  const saved = await getMapping(viewerId, r.mappingKey);
+  if (saved) return saved.mediaId === NOT_ANIME ? { kind: 'not-found' } : { kind: 'mapping', mapping: saved };
+
+  const retryKey = `${viewerId}:${r.mappingKey}`;
+  const retry = searchRetry.get(retryKey);
+  if (retry && retry.at > Date.now()) {
+    return { kind: 'retry-later', message: `AniList no respondió hace un rato; vuelvo a buscar "${r.show}" en unos minutos.` };
+  }
+
   const [candidate] = await buildImportCandidates(
     [{ key: r.mappingKey, show: r.show, season: r.season, episodeTitles: [], watched: 0, lastWatched: null }],
-    { search: (q) => searchAnime(q, token), fetchById: (id) => fetchMedia(id, token) },
+    { search: (q) => searchAnime(q, auth.token), fetchById: (id) => fetchMedia(id, auth.token) },
   );
+  if (!(await stillActive(auth))) throw new SessionChanged();
+  if (candidate?.error) {
+    // Error temporal (cuota, red): no es "no es anime". Se reintenta con espera creciente.
+    const failures = (retry?.failures ?? 0) + 1;
+    searchRetry.set(retryKey, { at: Date.now() + RETRY_STEPS_MS[Math.min(failures, RETRY_STEPS_MS.length) - 1]!, failures });
+    return { kind: 'retry-later', message: `No pude buscar "${r.show}" en AniList (${candidate.error}). Lo reintento más adelante.` };
+  }
+  searchRetry.delete(retryKey);
   if (!candidate?.media || !candidate.selected) {
-    // No lo encontramos: no lo buscamos en cada episodio, pero queda para elegirlo a mano.
-    await setMapping(r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
-    return null;
+    // Coincidencia incierta o sin resultados: no lo buscamos en cada episodio y queda para que elijas vos.
+    await setMapping(viewerId, r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
+    return { kind: 'not-found' };
   }
   const mapping = toMapping(candidate.media);
-  await setMapping(r.mappingKey, mapping);
-  return mapping;
+  await setMapping(viewerId, r.mappingKey, mapping);
+  return { kind: 'mapping', mapping };
 }
 
 /** Animes con su lista de episodios, para no pedirlos en cada capítulo. */
@@ -142,10 +187,10 @@ const CONNECT = 'Abrí tu app de Anime Tracker una vez para conectar la extensi�
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Anota la serie como pendiente de elegir, con el último episodio que viste. */
-async function trackUnmatched(r: Resolved, source: TrackEvent['source']): Promise<boolean> {
-  const prev = await getUnmatchedByKey(r.mappingKey);
+async function trackUnmatched(viewerId: number, r: Resolved, source: TrackEvent['source']): Promise<boolean> {
+  const prev = await getUnmatchedByKey(viewerId, r.mappingKey);
   const episodes = [prev?.maxEpisode, r.episode].filter((n): n is number => typeof n === 'number');
-  await putUnmatched({
+  await putUnmatched(viewerId, {
     key: r.mappingKey,
     source,
     show: r.show,
@@ -173,23 +218,38 @@ async function registerEpisode(auth: StoredAuth, mapping: Mapping, episode: numb
   if (entry && (entry.status === 'COMPLETED' || entry.progress >= episode)) {
     return finish('already', `${mapping.title}: ya tenías el ep ${episode} marcado.`, true);
   }
+  // Cerraste sesión mientras leíamos: no se manda nada con la credencial anterior.
+  if (!(await stillActive(auth))) throw new SessionChanged();
   const complete = mapping.episodes !== null && episode >= mapping.episodes;
   await saveEntry(auth.token, { mediaId: mapping.mediaId, progress: episode, status: complete ? 'COMPLETED' : 'CURRENT' });
   return finish('saved', complete ? `¡Terminaste ${mapping.title}!` : `${mapping.title}: ep ${episode} marcado como visto.`, true);
 }
 
+/** Errores comunes al final de handleWatched/pickAnime. */
+async function failure(err: unknown, auth: StoredAuth, finish: Finish): Promise<TrackResult> {
+  if (err instanceof SessionChanged || isAniListAbort(err)) return { ok: false, message: '', silent: true };
+  await onAniListError(err, auth);
+  return finish('error', `Error al guardar: ${(err as Error).message}`, false);
+}
+
 export async function handleWatched(payload: WatchedPayload): Promise<TrackResult> {
   const auth = await getAuth();
   if (!auth) return { ok: false, message: CONNECT };
+  return withLock(`viewer:${auth.viewer.id}`, () => watchedLocked(payload, auth));
+}
+
+async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise<TrackResult> {
+  const viewerId = auth.viewer.id;
+  if (!(await stillActive(auth))) return { ok: false, message: CONNECT };
 
   const r = await resolve(payload);
   if (!r) return { ok: false, message: 'No pude leer qué episodio estás viendo.' };
-  if (await isDone(r.doneKey)) return { ok: true, message: 'Este episodio ya estaba registrado.' };
+  if (await isDone(viewerId, r.doneKey)) return { ok: true, message: 'Este episodio ya estaba registrado.' };
 
   const event: TrackEvent = { at: Date.now(), source: payload.source, show: r.show, episode: r.episode, result: 'error', message: '' };
   const finish: Finish = async (result, message, ok) => {
-    await addEvent({ ...event, result, message });
-    if (ok) await markDone(r.doneKey);
+    await addEvent(viewerId, { ...event, result, message });
+    if (ok) await markDone(viewerId, r.doneKey);
     return { ok, message };
   };
   const notFound = async (): Promise<TrackResult> => ({
@@ -198,23 +258,24 @@ export async function handleWatched(payload: WatchedPayload): Promise<TrackResul
   });
 
   try {
-    const known = await getMapping(r.mappingKey);
+    const known = await getMapping(viewerId, r.mappingKey);
     if (known?.mediaId === NOT_ANIME) {
       if (known.dismissed) return { ok: false, message: '', silent: true };
       // Ya te avisamos: solo anotamos hasta dónde viste. Si lo marcó una versión anterior sin preguntarte, te avisamos una vez.
-      return (await trackUnmatched(r, payload.source)) ? { ok: false, message: '', silent: true } : notFound();
+      return (await trackUnmatched(viewerId, r, payload.source)) ? { ok: false, message: '', silent: true } : notFound();
     }
-    const mapping = await findMapping(r, auth.token);
-    if (!mapping) {
-      await trackUnmatched(r, payload.source);
+    const found = await findMapping(r, auth);
+    if (found.kind === 'retry-later') return finish('error', found.message, false);
+    if (found.kind === 'not-found') {
+      await trackUnmatched(viewerId, r, payload.source);
       return notFound();
     }
-    const placed = await place(r, mapping, auth.token);
+    const placed = await place(r, found.mapping, auth.token);
     event.episode = placed.episode;
     Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
     return await registerEpisode(auth, placed.mapping, placed.episode, finish);
   } catch (err) {
-    return finish('error', `Error al guardar: ${(err as Error).message}`, false);
+    return failure(err, auth, finish);
   }
 }
 
@@ -222,7 +283,12 @@ export async function handleWatched(payload: WatchedPayload): Promise<TrackResul
 export async function pickAnime(key: string, choice: AnimeChoice): Promise<TrackResult> {
   const auth = await getAuth();
   if (!auth) return { ok: false, message: CONNECT };
-  const pending = await getUnmatchedByKey(key);
+  return withLock(`viewer:${auth.viewer.id}`, () => pickLocked(key, choice, auth));
+}
+
+async function pickLocked(key: string, choice: AnimeChoice, auth: StoredAuth): Promise<TrackResult> {
+  const viewerId = auth.viewer.id;
+  const pending = await getUnmatchedByKey(viewerId, key);
   if (!pending) return { ok: false, message: 'Esta serie ya no está pendiente.' };
 
   const mapping: Mapping = {
@@ -233,8 +299,9 @@ export async function pickAnime(key: string, choice: AnimeChoice): Promise<Track
     cover: choice.cover,
   };
   const associate = async () => {
-    await setMapping(key, mapping);
-    await removeUnmatched(key);
+    await setMapping(viewerId, key, mapping);
+    await removeUnmatched(viewerId, key);
+    searchRetry.delete(`${viewerId}:${key}`);
   };
   if (pending.maxEpisode === null) {
     await associate();
@@ -259,25 +326,31 @@ export async function pickAnime(key: string, choice: AnimeChoice): Promise<Track
     cover: mapping.cover,
   };
   const finish: Finish = async (result, message, ok) => {
-    await addEvent({ ...event, result, message });
+    await addEvent(viewerId, { ...event, result, message });
     if (ok) {
       await associate();
-      for (const doneKey of [...pending.doneKeys].reverse()) await markDone(doneKey);
+      for (const doneKey of [...pending.doneKeys].reverse()) await markDone(viewerId, doneKey);
     }
     return { ok, message };
   };
   try {
     return await registerEpisode(auth, mapping, pending.maxEpisode, finish);
   } catch (err) {
-    return finish('error', `Error al guardar: ${(err as Error).message}`, false);
+    return failure(err, auth, finish);
   }
 }
 
 /** "No es anime": no se vuelve a preguntar por esta serie. */
 export async function dismissUnmatched(key: string): Promise<void> {
-  const pending = await getUnmatchedByKey(key);
-  await setMapping(key, { mediaId: NOT_ANIME, title: pending?.show ?? '', episodes: null, siteUrl: null, cover: null, dismissed: true });
-  await removeUnmatched(key);
+  const auth = await getAuth();
+  if (!auth) return;
+  const viewerId = auth.viewer.id;
+  await withLock(`viewer:${viewerId}`, async () => {
+    const pending = await getUnmatchedByKey(viewerId, key);
+    if (!pending) return; // sin pendiente no se guarda ninguna exclusión
+    await setMapping(viewerId, key, { mediaId: NOT_ANIME, title: pending.show, episodes: null, siteUrl: null, cover: null, dismissed: true });
+    await removeUnmatched(viewerId, key);
+  });
 }
 
 /** Busca en AniList para elegir a mano. */
