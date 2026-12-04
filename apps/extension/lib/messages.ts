@@ -73,6 +73,8 @@ export interface Status {
   viewer: { id: number; name: string; avatar: string | null } | null;
   /** Desconectaste la extensión: la sesión actual de la app no la vuelve a conectar. */
   blocked: boolean;
+  /** Se está verificando (o falló verificar) una sesión nueva: no se marca, pero se puede desconectar. */
+  pending: boolean;
   events: TrackEvent[];
   unmatched: Unmatched[];
 }

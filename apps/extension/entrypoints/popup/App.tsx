@@ -92,7 +92,18 @@ export default function App() {
         )}
       </div>
 
-      {!status.viewer ? (
+      {!status.viewer && status.pending ? (
+        <div className="card">
+          <b>Verificando tu cuenta de AniList</b>
+          <p className="muted small">
+            Tu app cambió de sesión. Mientras no la confirme no marco episodios en ninguna cuenta. Si no querés que se
+            conecte, desconectala.
+          </p>
+          <button className="btn primary" onClick={() => send({ type: 'disconnect' }).then(refresh)}>
+            Desconectar
+          </button>
+        </div>
+      ) : !status.viewer ? (
         <div className="card">
           <b>{status.blocked ? 'Extensión desconectada' : 'Falta conectar AniList'}</b>
           <p className="muted small">

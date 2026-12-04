@@ -18,7 +18,10 @@ import { endSession, finishLink, isCurrentLink, onAniListError, registerLink, SE
 import {
   clearMappings,
   getAuth,
+  addTransition,
   clearBlockedSessions,
+  clearTransition,
+  getTransition,
   getBlockedSessions,
   isSessionBlocked,
   getEvents,
@@ -199,20 +202,23 @@ async function linkAppSession(
     if (current?.token === m.token && current.sessionId === m.sessionId) return { ok: true };
     if (mine.cancelled) return { ok: false, stale: true };
     startVerify(mine);
-    if (current) {
-      // Revisión final A3: la app cambió de sesión (otra cuenta, o un token nuevo). Antes de
-      // consultar AniList se suspende el marcado: se borra la credencial anterior y se cancela
-      // todo lo pendiente con ella. Si la verificación tarda o falla, sigue suspendido; nunca
-      // se vuelve a la cuenta anterior. Se reanuda solo cuando la nueva queda verificada.
-      await withLock(SESSION_LOCK, async () => {
-        const now = await getAuth();
-        if (now && (now.token !== m.token || now.sessionId !== m.sessionId)) {
-          mine.replaces = now.sessionId;
-          await setAuth(undefined);
-          abortAniListRequests(now.token);
-        }
-      });
-    }
+    // Revisión final A3: si la app cambió de sesión (otra cuenta, o un token nuevo), antes de
+    // consultar AniList se suspende el marcado: se borra la credencial anterior y se cancela
+    // todo lo pendiente con ella. Si la verificación tarda o falla, sigue suspendido; nunca
+    // se vuelve a la cuenta anterior. Se reanuda solo cuando la nueva queda verificada.
+    // Quinta ronda: los ids de la transición (anterior y nueva) quedan registrados, sin
+    // credenciales, para que "Desconectar" los bloquee aunque la verificación falle.
+    await withLock(SESSION_LOCK, async () => {
+      if (mine.cancelled) return;
+      const now = await getAuth();
+      if (now && (now.token !== m.token || now.sessionId !== m.sessionId)) {
+        mine.replaces = now.sessionId;
+        await setAuth(undefined);
+        abortAniListRequests(now.token);
+      }
+      await addTransition([mine.replaces, m.sessionId]);
+    });
+    if (mine.cancelled) return { ok: false, stale: true };
     const viewer = await fetchViewer(m.token);
     // Segunda revisión A3: solo guarda si nadie cerró sesión ni empezó otra vinculación mientras tanto.
     return await withLock(SESSION_LOCK, async () => {
@@ -229,6 +235,7 @@ async function linkAppSession(
       });
       // Iniciaste sesión de nuevo: queda sin efecto la desconexión anterior.
       await clearBlockedSessions();
+      await clearTransition();
       return { ok: true };
     });
   } catch (err) {
@@ -273,9 +280,17 @@ async function crunchyrollHistory(startPage: number): Promise<CrunchyrollHistory
 async function status(): Promise<Status> {
   const auth = await getAuth();
   const blocked = (await getBlockedSessions()).length > 0;
+  // Hay una vinculación esperando la verificación o que falló: el marcado está suspendido.
+  const pending = !auth && (await getTransition()).length > 0;
   // Sin cuenta conectada no se muestra la actividad de nadie.
-  if (!auth) return { viewer: null, blocked, events: [], unmatched: [] };
-  return { viewer: auth.viewer, blocked, events: await getEvents(auth.viewer.id), unmatched: await getUnmatched(auth.viewer.id) };
+  if (!auth) return { viewer: null, blocked: blocked && !pending, pending, events: [], unmatched: [] };
+  return {
+    viewer: auth.viewer,
+    blocked,
+    pending: false,
+    events: await getEvents(auth.viewer.id),
+    unmatched: await getUnmatched(auth.viewer.id),
+  };
 }
 
 async function handle(message: BackgroundMessage, from: SenderKind): Promise<unknown> {

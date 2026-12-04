@@ -1,6 +1,15 @@
 import { abortAniListRequests, AniListError } from '@anime-tracker/core';
 import { clearCrunchyrollAuth } from './crunchyroll-api.ts';
-import { blockSessions, getAuth, setAuth, withLock, type StoredAuth } from './storage.ts';
+import {
+  blockSessions,
+  clearTransition,
+  getAuth,
+  getTransition,
+  removeFromTransition,
+  setAuth,
+  withLock,
+  type StoredAuth,
+} from './storage.ts';
 
 /*
  * Revisión A3: un solo lugar para terminar la sesión de AniList en la extensión
@@ -81,9 +90,19 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
       (!match.sessionId || !s.sessionId || s.sessionId === match.sessionId);
     const currentMatches = current !== null && matches(current);
     const pending = before.filter(matches);
+    // Quinta ronda: una vinculación en espera o fallida (A→B) también se puede desconectar.
+    const transition = await getTransition();
 
     if (!currentMatches && pending.length === 0) {
-      if (reason === 'disconnect') await clearCrunchyrollAuth();
+      if (reason === 'disconnect') {
+        if (transition.length) {
+          await blockSessions(transition);
+          await clearTransition();
+        }
+        await clearCrunchyrollAuth();
+        return transition.length > 0;
+      }
+      if (reason === 'app-logout') await removeFromTransition(match.sessionId ?? null);
       return false;
     }
     for (const link of pending) {
@@ -99,8 +118,12 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
       await blockSessions([
         currentMatches ? current.sessionId : null,
         ...pending.flatMap((l) => [l.sessionId, l.replaces]),
+        ...transition,
       ]);
+      await clearTransition();
       await clearCrunchyrollAuth();
+    } else if (reason === 'app-logout') {
+      await removeFromTransition(match.sessionId ?? null);
     }
     return true;
   });
