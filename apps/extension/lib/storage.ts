@@ -132,6 +132,34 @@ export async function clearBlockedSessions(): Promise<void> {
   await browser.storage.local.remove(['blockedSessions', 'blockedSession']);
 }
 
+/*
+ * Quinta ronda A3: identificadores (sin credenciales) de una vinculación en curso o
+ * fallida, incluida la sesión anterior que se suspendió (cambio A→B). Se conservan
+ * mientras la transición admita un reintento, para que "Desconectar" los bloquee a
+ * todos aunque ya no haya credencial guardada. Viven en `storage.session`.
+ */
+export async function getTransition(): Promise<string[]> {
+  const { transition } = (await browser.storage.session.get('transition')) as { transition?: unknown };
+  return Array.isArray(transition) ? transition.filter((s): s is string => typeof s === 'string') : [];
+}
+
+export async function addTransition(ids: (string | null | undefined)[]): Promise<void> {
+  const add = ids.filter((s): s is string => typeof s === 'string' && s.length > 0);
+  if (add.length === 0) return;
+  await browser.storage.session.set({ transition: [...new Set([...(await getTransition()), ...add])].slice(-20) });
+}
+
+export async function removeFromTransition(sessionId: string | null): Promise<void> {
+  if (sessionId === null) return clearTransition();
+  const next = (await getTransition()).filter((s) => s !== sessionId);
+  if (next.length) await browser.storage.session.set({ transition: next });
+  else await clearTransition();
+}
+
+export async function clearTransition(): Promise<void> {
+  await browser.storage.session.remove('transition');
+}
+
 /**
  * Datos de versiones anteriores, sin dueño comprobable (y el token viejo en `local`):
  * se borran en vez de asignarlos a la próxima cuenta.

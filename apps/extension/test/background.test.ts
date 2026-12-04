@@ -385,3 +385,42 @@ describe('Cuarta ronda · A3: cambio de cuenta A→B', () => {
     expect((await storage.getBlockedSessions()).sort()).toEqual(['sess_aaaaaaaa', 'sess_bbbbbbbb']);
   });
 });
+
+describe('Quinta ronda · A3: desconectar con la verificación en espera o fallida', () => {
+  it('"Desconectar" después de que falla la verificación de B bloquea A y B; volver a la pestaña no reactiva nada', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    api.fetchViewer.mockRejectedValueOnce(new Error('AniList no respondió'));
+    await expect(handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).rejects.toThrow();
+    expect(await handleMessage({ type: 'get-status' }, sender.popup, ctx)).toMatchObject({ viewer: null, pending: true });
+
+    await handleMessage({ type: 'disconnect' }, sender.popup, ctx);
+    expect((await storage.getBlockedSessions()).sort()).toEqual(['sess_aaaaaaaa', 'sess_bbbbbbbb']);
+    expect(await storage.getTransition()).toEqual([]);
+
+    // La pestaña de B recupera el foco (y la de A también): siguen apagadas.
+    expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).toEqual({ ok: false, blocked: true });
+    expect(await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx)).toEqual({ ok: false, blocked: true });
+    expect(await storage.getAuth()).toBeNull();
+    expect(await handleMessage({ type: 'get-status' }, sender.popup, ctx)).toMatchObject({ viewer: null, pending: false, blocked: true });
+
+    // Solo un ingreso nuevo reconecta.
+    expect(await handleMessage(appSession('sess_cccccccc', 'tok-3'), sender.app, ctx)).toEqual({ ok: true });
+  });
+
+  it('sin desconectar, el reintento de B la conecta y deja de estar pendiente', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), sender.app, ctx);
+    api.fetchViewer.mockRejectedValueOnce(new Error('falla temporal'));
+    await expect(handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).rejects.toThrow();
+    expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).toEqual({ ok: true });
+    expect(await handleMessage({ type: 'get-status' }, sender.popup, ctx)).toMatchObject({ viewer: { id: 2 }, pending: false });
+    expect(await storage.getTransition()).toEqual([]);
+  });
+
+  it('cerrar sesión de B en la app después del fallo la saca de la transición', async () => {
+    api.fetchViewer.mockRejectedValueOnce(new Error('falla'));
+    await expect(handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), sender.app, ctx)).rejects.toThrow();
+    expect(await storage.getTransition()).toEqual(['sess_bbbbbbbb']);
+    await handleMessage({ type: 'app-logout', sessionId: 'sess_bbbbbbbb' }, sender.app, ctx);
+    expect(await handleMessage({ type: 'get-status' }, sender.popup, ctx)).toMatchObject({ pending: false });
+  });
+});
