@@ -110,3 +110,61 @@ describe('sanitizeSynopsis', () => {
     expect(sanitizeSynopsis(null)).toBe('');
   });
 });
+
+describe('sanitizeSynopsis: claves heredadas y etiquetas raras (M3-3)', () => {
+  it('etiquetas con nombre de propiedades de Object no inyectan nada', () => {
+    expect(sanitizeSynopsis('<constructor>hola</constructor>')).toBe('hola');
+    expect(sanitizeSynopsis('<toString>x</toString> <valueOf>y</valueOf> <hasOwnProperty>z')).toBe('x y z');
+    expect(sanitizeSynopsis('<__proto__>hola</__proto__>')).toBe('&lt;__proto__&gt;hola&lt;/__proto__&gt;');
+    expect(sanitizeSynopsis('<constructor>a</constructor>')).not.toContain('function');
+  });
+
+  it('script/style autocerrados o sin cierre no se comen el resto del texto', () => {
+    expect(sanitizeSynopsis('<script/>hola')).toBe('hola');
+    expect(sanitizeSynopsis('<script />hola <b>mundo</b>')).toBe('hola <b>mundo</b>');
+    expect(sanitizeSynopsis('antes <script>hola')).toBe('antes hola');
+    expect(sanitizeSynopsis('<style>p{}</style>uno <style/>dos')).toBe('uno dos');
+  });
+
+  it('<script>…</script> se descarta con su contenido, también en mayúsculas o con espacios', () => {
+    expect(sanitizeSynopsis('a<script>alert(1)</script>b')).toBe('ab');
+    expect(sanitizeSynopsis('a<SCRIPT type="x">alert(1)</SCRIPT >b')).toBe('ab');
+    expect(sanitizeSynopsis('a<script><b>x</b></script>b')).toBe('ab');
+  });
+
+  it('<img onerror> y otras etiquetas desconocidas se quitan solas', () => {
+    expect(sanitizeSynopsis('a<img src=x onerror=alert(1)>b')).toBe('ab');
+    expect(sanitizeSynopsis('a<img src="x" onerror="alert(1)"/>b<svg onload=alert(1)>c</svg>')).toBe('abc');
+    expect(sanitizeSynopsis('<a href="javascript:alert(1)">link</a>')).toBe('link');
+  });
+
+  it('a <b> e <i> se les sacan los atributos', () => {
+    expect(sanitizeSynopsis('<b style="x" onmouseover="alert(1)">uno</b> <i class=a id=b>dos</i> <em title="t">tres</em>')).toBe(
+      '<b>uno</b> <i>dos</i> <i>tres</i>',
+    );
+  });
+
+  it('etiquetas sin cerrar o mal formadas no rompen el resto', () => {
+    expect(sanitizeSynopsis('<b>uno <i>dos')).toBe('<b>uno <i>dos</i></b>');
+    expect(sanitizeSynopsis('uno <b dos')).toBe('uno &lt;b dos');
+    expect(sanitizeSynopsis('uno <<b>>dos</b>')).toBe('uno &lt;<b>&gt;dos</b>');
+    expect(sanitizeSynopsis('x </script> y')).toBe('x  y');
+    const out = sanitizeSynopsis('<img src=x onerror=alert(1) <b>texto</b>');
+    expect(out).toContain('texto');
+    expect(out).not.toMatch(/<(?!\/?(b|i|br)>)/);
+  });
+});
+
+describe('relationLabel: claves heredadas (M3-3)', () => {
+  it('"constructor", "__proto__" y "toString" caen en "Otra relación"', () => {
+    expect(relationLabel('constructor')).toBe('Otra relación');
+    expect(relationLabel('__proto__')).toBe('Otra relación');
+    expect(relationLabel('toString')).toBe('Otra relación');
+    expect(relationLabel('SEQUEL')).toBe('Secuela');
+  });
+
+  it('groupRelations con un tipo "constructor" no se rompe', () => {
+    const groups = groupRelations([edge('constructor', node(1, 'OVA')), edge('__proto__', node(2, 'OVA'))]);
+    expect(groups.map((g) => g.label)).toEqual(['Otra relación', 'Otra relación']);
+  });
+});

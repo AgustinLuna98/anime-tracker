@@ -17,7 +17,15 @@ interface ZonedParts {
   weekday: number; // 1 = lunes … 7 = domingo
 }
 
-const WEEKDAYS: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+const WEEKDAYS: ReadonlyMap<string, number> = new Map([
+  ['Mon', 1],
+  ['Tue', 2],
+  ['Wed', 3],
+  ['Thu', 4],
+  ['Fri', 5],
+  ['Sat', 6],
+  ['Sun', 7],
+]);
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function zonedParts(ms: number, timeZone: string): ZonedParts {
@@ -35,14 +43,14 @@ function zonedParts(ms: number, timeZone: string): ZonedParts {
     });
     formatters.set(timeZone, f);
   }
-  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const p = new Map(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   return {
-    year: Number(p.year),
-    month: Number(p.month),
-    day: Number(p.day),
-    hour: Number(p.hour) % 24,
-    minute: Number(p.minute),
-    weekday: WEEKDAYS[p.weekday as string] ?? 1,
+    year: Number(p.get('year')),
+    month: Number(p.get('month')),
+    day: Number(p.get('day')),
+    hour: Number(p.get('hour')) % 24,
+    minute: Number(p.get('minute')),
+    weekday: WEEKDAYS.get(p.get('weekday') ?? '') ?? 1,
   };
 }
 
