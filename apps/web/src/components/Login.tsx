@@ -8,17 +8,17 @@ export default function Login({ initialError }: { initialError?: string | null }
   const [error, setError] = useState(initialError);
 
   return (
-    <div className="flex min-h-dvh items-center justify-center px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 sm:p-8">
-        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mb-4 h-12 w-12" />
-        <h1 className="text-2xl font-semibold">Anime Tracker</h1>
+    <div className="session-screen flex flex-col items-center px-4">
+      <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 sm:p-8">
+        <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="mb-4 size-12 rounded-xl border border-line" />
+        <h1 className="font-display text-[28px] font-semibold tracking-tight">Anime Tracker</h1>
         <p className="mt-2 text-muted">
           Tu lista vive en AniList, así la ves igual en la compu y en el celu.
         </p>
 
         {clientId ? (
           <>
-            <label className="mt-5 flex cursor-pointer items-center gap-2 text-sm">
+            <label className="mt-5 flex min-h-11 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="h-4 w-4 accent-[#ff5c8a]" />
               Recordarme en este dispositivo
             </label>
@@ -33,7 +33,7 @@ export default function Login({ initialError }: { initialError?: string | null }
             </button>
             {!import.meta.env.VITE_ANILIST_CLIENT_ID && (
               <button
-                className="mt-3 w-full text-sm text-muted hover:text-white"
+                className="mt-2 min-h-11 w-full text-sm text-muted hover:text-white"
                 onClick={() => {
                   setClientId(null);
                   setId(null);
@@ -80,7 +80,7 @@ export default function Login({ initialError }: { initialError?: string | null }
                 placeholder="Client ID, ej. 12345"
                 className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-white outline-none focus:border-accent"
               />
-              <button className="rounded-lg bg-surface-2 px-4 py-2 text-white hover:bg-line">Guardar</button>
+              <button className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2 text-white hover:bg-line">Guardar</button>
             </form>
           </div>
         )}

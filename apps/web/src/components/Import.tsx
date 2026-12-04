@@ -199,22 +199,22 @@ export default function Import({ onDone }: { onDone: () => void }) {
     return <Sources extension={extension} error={phase.error} onFile={handleFile} onCrunchyroll={handleCrunchyroll} />;
 
   if (phase.name === 'ready') return (
-    <section className="mx-auto max-w-md space-y-4 py-12 text-center">
+    <section className="mx-auto max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 text-center">
       {phase.notice && <p role="status">{phase.notice}</p>}
       {phase.error && <p role="alert">{phase.error}</p>}
-      {phase.nextPage && <button onClick={handleCrunchyroll} disabled={extension.status !== 'ready'} className="rounded-xl bg-surface-2 px-4 py-2 disabled:opacity-50">Continuar importación</button>}
+      {phase.nextPage && <button onClick={handleCrunchyroll} disabled={extension.status !== 'ready'} className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2 disabled:opacity-50">Continuar importación</button>}
       {groups.length > 0 ? <>
         <p>Se consultarán {plural(groups.length, 'título')} en AniList.</p>
-        <button onClick={() => handleGroups(groups, source)} className="rounded-xl bg-surface-2 px-4 py-2">Buscar coincidencias</button>
+        <button onClick={() => handleGroups(groups, source)} className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2">Buscar coincidencias</button>
       </> : <p>Todavía no encontramos episodios terminados.</p>}
-      <button onClick={() => setPhase({ name: 'upload' })} className="px-4 py-2">Cancelar</button>
+      <button onClick={() => setPhase({ name: 'upload' })} className="min-h-11 rounded-xl px-4 py-2 text-muted hover:bg-surface-2">Cancelar</button>
     </section>
   );
 
   if (phase.name === 'fetching')
     return (
-      <div className="mx-auto max-w-md py-16 text-center">
-        <p className="text-lg font-medium">Leyendo tu historial de Crunchyroll…</p>
+      <div className="mx-auto max-w-md rounded-2xl border border-line bg-surface p-6 text-center">
+        <p className="font-display text-lg font-medium">Leyendo tu historial de Crunchyroll…</p>
         <p className="mt-1 text-sm text-muted">
           Si no tenías Crunchyroll abierto, la extensión lo abre un momento en otra pestaña para conectarse.
         </p>
@@ -224,8 +224,8 @@ export default function Import({ onDone }: { onDone: () => void }) {
 
   if (phase.name === 'matching' || phase.name === 'saving')
     return (
-      <div className="mx-auto max-w-md py-16 text-center">
-        <p className="text-lg font-medium">
+      <div className="mx-auto max-w-md rounded-2xl border border-line bg-surface p-6 text-center">
+        <p className="font-display text-lg font-medium">
           {phase.name === 'matching' ? 'Buscando tus series en AniList…' : 'Guardando en tu lista…'}
         </p>
         <p className="mt-1 text-sm text-muted">
@@ -247,8 +247,8 @@ export default function Import({ onDone }: { onDone: () => void }) {
 
   if (phase.name === 'done')
     return (
-      <div className="mx-auto max-w-md py-16 text-center">
-        <p className="text-2xl font-semibold">{phase.failed.length ? 'Importación pendiente' : '¡Listo!'}</p>
+      <div className="mx-auto max-w-md rounded-2xl border border-line bg-surface p-6 text-center">
+        <p className="font-display text-[22px] font-semibold">{phase.failed.length ? 'Importación pendiente' : '¡Listo!'}</p>
         {phase.warning && <p role="alert">{phase.warning}</p>}
         <p className="mt-2 text-muted">
           Se guardaron {plural(phase.saved, 'anime')}.
@@ -282,7 +282,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         {phase.error && <p role="alert" className="w-full text-red-300">{phase.error}</p>}
         <div>
-          <h2 className="text-lg font-semibold">Revisá las coincidencias</h2>
+          <h2 className="font-display text-[22px] font-semibold">Revisá las coincidencias</h2>
           <p className="text-sm text-muted">
             Marcamos las seguras. Corregí las dudosas con <b className="text-white">Cambiar</b> o destildalas si no son anime.
           </p>
@@ -307,7 +307,7 @@ export default function Import({ onDone }: { onDone: () => void }) {
           <button
             disabled={retrying}
             onClick={retryFailedSearches}
-            className="rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line disabled:opacity-50"
+            className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-white hover:bg-line disabled:opacity-50"
           >
             {retrying ? 'Buscando…' : 'Reintentar'}
           </button>
@@ -326,8 +326,8 @@ export default function Import({ onDone }: { onDone: () => void }) {
         ))}
       </ul>
 
-      <div className="sticky bottom-16 mt-6 flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 backdrop-blur sm:bottom-4">
-        <button className="px-3 text-sm text-muted hover:text-white" onClick={() => setPhase({ name: 'upload' })}>
+      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] mt-6 flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 backdrop-blur md:bottom-4">
+        <button className="min-h-11 rounded-xl px-3 text-sm text-muted hover:text-white" onClick={() => setPhase({ name: 'upload' })}>
           Cancelar
         </button>
         <button
@@ -355,8 +355,8 @@ function Sources({
 }) {
   const [dragging, setDragging] = useState(false);
   return (
-    <div className="mx-auto max-w-4xl py-4">
-      <h2 className="text-lg font-semibold">Importar historial</h2>
+    <div className="w-full">
+      <h2 className="font-display text-[22px] font-semibold">Importar historial</h2>
       <p className="text-sm text-muted">
         Trae lo que ya viste. Podés importar las dos plataformas: nunca se baja un progreso que ya tengas.
       </p>
@@ -364,7 +364,7 @@ function Sources({
 
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
-          <h3 className="font-semibold">Netflix</h3>
+          <h3 className="font-display text-[22px] font-semibold">Netflix</h3>
           <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm text-muted">
             <li>
               Abrí{' '}
@@ -390,16 +390,16 @@ function Sources({
               const file = e.dataTransfer.files[0];
               if (file) onFile(file);
             }}
-            className={`mt-4 flex flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
+            className={`relative mt-4 flex flex-1 cursor-pointer focus-within:outline-2 focus-within:outline-accent flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition ${
               dragging ? 'border-accent bg-accent/5' : 'border-line hover:border-muted'
             }`}
           >
-            <span className="font-medium">Elegí o arrastrá NetflixViewingHistory.csv</span>
-            <span className="mt-1 text-xs text-muted">Nada sale de tu navegador salvo las búsquedas a AniList</span>
+            <span className="font-medium">Elegí o arrastrá tu archivo CSV</span>
+            <span className="mt-1 text-sm text-muted">El archivo se lee en tu navegador. Las coincidencias se buscan en AniList.</span>
             <input
               type="file"
               accept=".csv,text/csv"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) onFile(file);
@@ -410,7 +410,7 @@ function Sources({
         </section>
 
         <section className="flex flex-col rounded-2xl border border-line bg-surface p-5">
-          <h3 className="flex items-center gap-2 font-semibold">
+          <h3 className="flex flex-wrap items-center gap-2 font-display text-[22px] font-semibold">
             Crunchyroll
             {extension.status === 'ready' && (
               <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-normal text-emerald-300">
@@ -510,14 +510,14 @@ function CandidateRow({
   const options = results ?? c.alternatives;
 
   return (
-    <li className={`rounded-xl border bg-surface p-3 ${c.selected ? 'border-accent/40' : 'border-line'}`}>
-      <div className="flex items-center gap-3">
+    <li className={`rounded-2xl border bg-surface p-3 sm:p-4 ${c.selected ? 'border-accent/40' : 'border-line'}`}>
+      <div className="flex items-start gap-2.5 sm:gap-4">
         <input
           type="checkbox"
           checked={c.selected}
           disabled={!c.media}
           onChange={(e) => onChange({ selected: e.target.checked })}
-          className="h-5 w-5 shrink-0 accent-[#ff5c8a]"
+          className="mt-2 size-5 shrink-0 accent-accent"
           aria-label={`Importar ${c.show}`}
         />
         {c.media?.coverImage.large ? (
@@ -526,13 +526,13 @@ function CandidateRow({
           <div className="h-16 w-11 shrink-0 rounded-md bg-surface-2" />
         )}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm text-muted">
+          <p className="break-words text-sm text-muted">
             {sourceLabel}: <span className="text-white">{c.show}</span>
-            {c.season !== null ? ` · Temporada ${c.season}` : ' · Película'}
+            <span className="block font-medium text-text sm:ml-2 sm:inline">{c.season !== null ? `Temporada ${c.season}` : 'Película'}</span>
             {c.lastWatched && <span className="hidden sm:inline"> · {formatDate(c.lastWatched)}</span>}
           </p>
           {c.media ? (
-            <p className="truncate font-medium">
+            <p className="mt-1 break-words font-display text-base font-semibold">
               {displayTitle(c.media)}
               <span className="font-normal text-muted">
                 {' '}
@@ -543,7 +543,7 @@ function CandidateRow({
           ) : (
             <p className="text-sm text-muted">Sin coincidencia en AniList</p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             {c.media && <span className={`rounded-full px-2 py-0.5 ${conf.cls}`}>{conf.label}</span>}
             <label className="flex items-center gap-1 text-muted">
               Vistos
@@ -553,10 +553,10 @@ function CandidateRow({
                 max={c.media?.episodes ?? 9999}
                 value={c.watched}
                 onChange={(e) => onChange({ watched: Math.max(0, Number(e.target.value) || 0) })}
-                className="w-16 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-white"
+                className="min-h-11 w-16 rounded-lg border border-line bg-surface-2 px-1.5 py-0.5 text-white"
               />
             </label>
-            <button className="text-accent hover:underline" onClick={() => setSearching((v) => !v)}>
+            <button className="min-h-11 rounded-lg px-1.5 text-accent hover:underline" onClick={() => setSearching((v) => !v)}>
               {searching ? 'Cerrar' : 'Cambiar'}
             </button>
           </div>
@@ -570,9 +570,9 @@ function CandidateRow({
               value={term}
               onChange={(e) => setTerm(e.target.value)}
               className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm outline-none focus:border-accent"
-              placeholder="Buscar en AniList"
+              aria-label="Buscar en AniList" placeholder="Buscar en AniList"
             />
-            <button className="rounded-lg bg-surface-2 px-3 py-1.5 text-sm hover:bg-line">{loading ? '…' : 'Buscar'}</button>
+            <button className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-sm hover:bg-line">{loading ? 'Buscando…' : 'Buscar'}</button>
           </form>
           <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {options.map((m) => (
