@@ -143,21 +143,36 @@ export async function getTransition(): Promise<string[]> {
   return Array.isArray(transition) ? transition.filter((s): s is string => typeof s === 'string') : [];
 }
 
-export async function addTransition(ids: (string | null | undefined)[]): Promise<void> {
+/**
+ * Agrega ids a la transición. `verifying` es la sesión que se está verificando (o cuya
+ * verificación falló): es la única que hace que el popup muestre "Verificando"; los
+ * demás ids solo se conservan para que "Desconectar" los bloquee.
+ */
+export async function addTransition(ids: (string | null | undefined)[], verifying: string | null = null): Promise<void> {
   const add = ids.filter((s): s is string => typeof s === 'string' && s.length > 0);
-  if (add.length === 0) return;
-  await browser.storage.session.set({ transition: [...new Set([...(await getTransition()), ...add])].slice(-20) });
+  if (add.length > 0) {
+    await browser.storage.session.set({ transition: [...new Set([...(await getTransition()), ...add])].slice(-20) });
+  }
+  if (verifying) await browser.storage.session.set({ transitionVerifying: verifying });
 }
 
+/** La sesión que se está verificando (o falló), o null. */
+export async function getVerifyingSession(): Promise<string | null> {
+  const { transitionVerifying } = (await browser.storage.session.get('transitionVerifying')) as { transitionVerifying?: unknown };
+  return typeof transitionVerifying === 'string' ? transitionVerifying : null;
+}
+
+/** Quita esa sesión de la transición (null = toda). Si era la que se verificaba, deja de mostrarse "Verificando". */
 export async function removeFromTransition(sessionId: string | null): Promise<void> {
   if (sessionId === null) return clearTransition();
+  if ((await getVerifyingSession()) === sessionId) await browser.storage.session.remove('transitionVerifying');
   const next = (await getTransition()).filter((s) => s !== sessionId);
   if (next.length) await browser.storage.session.set({ transition: next });
   else await clearTransition();
 }
 
 export async function clearTransition(): Promise<void> {
-  await browser.storage.session.remove('transition');
+  await browser.storage.session.remove(['transition', 'transitionVerifying']);
 }
 
 /**

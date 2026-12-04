@@ -2,6 +2,8 @@ import { abortAniListRequests, AniListError, fetchViewer, onAniListUnauthorized 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
+import { clearSeasonCache } from './calendar.ts';
+import Calendar from './components/Calendar.tsx';
 import Completed from './components/Completed.tsx';
 import ExtensionUpdateNotice from './components/ExtensionUpdateNotice.tsx';
 import Header from './components/Header.tsx';
@@ -15,7 +17,6 @@ import { useRateLimitPause } from './useRateLimitPause.ts';
 
 import { readTab, screenNames, tabKey, type Screen } from './navigation.ts';
 import Button from './components/ui/Button.tsx';
-import EmptyState from './components/ui/EmptyState.tsx';
 
 export default function App({ loginError }: { loginError?: string | null }) {
   const extension = useExtension();
@@ -26,7 +27,10 @@ export default function App({ loginError }: { loginError?: string | null }) {
     const current = getSession();
     const changed = current?.sessionId !== session?.sessionId || current?.token !== session?.token;
     if (changed) {
-      if (session) abortAniListRequests(session.token);
+      if (session) {
+        abortAniListRequests(session.token);
+        clearSeasonCache();
+      }
       queryClient.clear();
     }
     if (changed || current?.expiresAt !== session?.expiresAt) setSession(current);
@@ -111,7 +115,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
       <main className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8">
         <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
         {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('list')} />}
-        {tab === 'calendar' && <EmptyState icon="calendar" title="Próximamente">Acá vas a ver los estrenos de la semana.</EmptyState>}
+        {tab === 'calendar' && <Calendar />}
         {tab === 'discover' && <div className="space-y-5"><p className="rounded-xl border border-line bg-surface px-4 py-3 text-sm text-muted"><strong className="text-text">Próximamente</strong> · Búsqueda y tendencias</p><Recommendations /></div>}
         {tab === 'list' && <Completed />}
         {tab === 'import' && <Import onDone={() => setTab('watching')} />}

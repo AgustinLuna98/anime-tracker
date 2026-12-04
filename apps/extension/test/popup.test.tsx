@@ -77,3 +77,31 @@ describe('Quinta ronda · popup durante el cambio de cuenta', () => {
     expect(await handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), appSender, ctx)).toEqual({ ok: false, blocked: true });
   });
 });
+
+describe('Verificación final 2 · el popup refleja el estado real', () => {
+  it('si B falla y después se cierra B en la web, deja de decir "Verificando" sin volver a la pestaña', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), appSender, ctx);
+    api.fetchViewer.mockRejectedValueOnce(new Error('AniList no respondió'));
+    await expect(handleMessage(appSession('sess_bbbbbbbb', 'tok-2'), appSender, ctx)).rejects.toThrow();
+
+    await act(async () => root.render(<App />)); // panel abierto durante el fallo
+    await vi.waitFor(() => expect(container.textContent).toContain('Verificando tu cuenta de AniList'));
+
+    await handleMessage({ type: 'app-logout', sessionId: 'sess_bbbbbbbb' }, appSender, ctx); // cierre en la web
+    await vi.waitFor(() => expect(container.textContent).toContain('Falta conectar AniList'));
+    expect(container.textContent).not.toContain('Verificando');
+    expect(await handleMessage({ type: 'get-status' }, popupSender, ctx)).toMatchObject({ viewer: null, pending: false });
+
+    // A sigue conservada para "Desconectar": si la persona desconecta, queda bloqueada.
+    expect(await storage.getTransition()).toEqual(['sess_aaaaaaaa']);
+    await handleMessage({ type: 'disconnect' }, popupSender, ctx);
+    expect(await storage.getBlockedSessions()).toEqual(['sess_aaaaaaaa']);
+  });
+
+  it('un panel abierto se actualiza solo cuando se conecta una cuenta', async () => {
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(container.textContent).toContain('Falta conectar AniList'));
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), appSender, ctx);
+    await vi.waitFor(() => expect(container.textContent).toContain('tok-1'));
+  });
+});
