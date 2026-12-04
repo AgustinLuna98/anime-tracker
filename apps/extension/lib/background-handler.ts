@@ -21,7 +21,7 @@ import {
   addTransition,
   clearBlockedSessions,
   clearTransition,
-  getTransition,
+  getVerifyingSession,
   getBlockedSessions,
   isSessionBlocked,
   getEvents,
@@ -216,7 +216,7 @@ async function linkAppSession(
         await setAuth(undefined);
         abortAniListRequests(now.token);
       }
-      await addTransition([mine.replaces, m.sessionId]);
+      await addTransition([mine.replaces, m.sessionId], m.sessionId);
     });
     if (mine.cancelled) return { ok: false, stale: true };
     const viewer = await fetchViewer(m.token);
@@ -281,7 +281,8 @@ async function status(): Promise<Status> {
   const auth = await getAuth();
   const blocked = (await getBlockedSessions()).length > 0;
   // Hay una vinculación esperando la verificación o que falló: el marcado está suspendido.
-  const pending = !auth && (await getTransition()).length > 0;
+  // Solo si hay una cuenta concreta esperando verificación (no por ids conservados para desconectar).
+  const pending = !auth && (await getVerifyingSession()) !== null;
   // Sin cuenta conectada no se muestra la actividad de nadie.
   if (!auth) return { viewer: null, blocked: blocked && !pending, pending, events: [], unmatched: [] };
   return {

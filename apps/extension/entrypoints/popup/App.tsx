@@ -75,6 +75,14 @@ export default function App() {
 
   useEffect(() => {
     void refresh();
+    // El estado de la sesión cambia en el proceso de fondo (vinculación, cierre en la app,
+    // desconexión): el panel abierto se actualiza enseguida.
+    const keys = new Set(['auth', 'transition', 'transitionVerifying', 'blockedSessions', 'blockedSession']);
+    const onChanged = (changes: Record<string, unknown>) => {
+      if (Object.keys(changes).some((k) => keys.has(k))) void refresh();
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
   }, []);
 
   if (!status) return <div className="wrap muted">Cargando…</div>;
