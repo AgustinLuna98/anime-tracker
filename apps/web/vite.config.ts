@@ -32,7 +32,7 @@ export default defineConfig({
       },
       workbox: {
         // No cacheamos las respuestas de AniList: siempre queremos el progreso real.
-        globPatterns: ['**/*.{js,wasm,css,html,ico,png,svg,webmanifest,woff2}'],
+        globPatterns: ['**/*.{js,wasm,css,html,woff2}'],
         navigateFallbackDenylist: [/^\/api/],
       },
     }),
