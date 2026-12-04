@@ -20,6 +20,7 @@ import { readNetflixFile } from '../netflixFile.ts';
 import { EXTENSION_ZIP, requestCrunchyrollHistory, useExtension } from '../extension.ts';
 import { formatDate, plural } from '../format.ts';
 import { useSession } from '../session.tsx';
+import Button from './ui/Button.tsx';
 import RateLimitNotice from './RateLimitNotice.tsx';
 
 type Source = 'netflix' | 'crunchyroll';
@@ -202,12 +203,12 @@ export default function Import({ onDone }: { onDone: () => void }) {
     <section className="mx-auto max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 text-center">
       {phase.notice && <p role="status">{phase.notice}</p>}
       {phase.error && <p role="alert">{phase.error}</p>}
-      {phase.nextPage && <button onClick={handleCrunchyroll} disabled={extension.status !== 'ready'} className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2 disabled:opacity-50">Continuar importación</button>}
+      {phase.nextPage && <Button onClick={handleCrunchyroll} disabled={extension.status !== 'ready'} className="px-4">Continuar importación</Button>}
       {groups.length > 0 ? <>
         <p>Se consultarán {plural(groups.length, 'título')} en AniList.</p>
-        <button onClick={() => handleGroups(groups, source)} className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2">Buscar coincidencias</button>
+        <Button onClick={() => handleGroups(groups, source)} className="px-4">Buscar coincidencias</Button>
       </> : <p>Todavía no encontramos episodios terminados.</p>}
-      <button onClick={() => setPhase({ name: 'upload' })} className="min-h-11 rounded-xl px-4 py-2 text-muted hover:bg-surface-2">Cancelar</button>
+      <Button variant="ghost" onClick={() => setPhase({ name: 'upload' })} className="px-4">Cancelar</Button>
     </section>
   );
 
@@ -238,10 +239,10 @@ export default function Import({ onDone }: { onDone: () => void }) {
           <div className="bg-accent-gradient h-full transition-all" style={{ width: `${(phase.done / Math.max(1, phase.total)) * 100}%` }} />
         </div>
         <RateLimitNotice />
-        {phase.name === 'matching' && <button className="mt-4 px-4 py-2" onClick={() => {
+        {phase.name === 'matching' && <Button variant="ghost" className="mt-4 px-4" onClick={() => {
           matching.current?.abort();
           setPhase({ name: 'upload' });
-        }}>Cancelar búsqueda</button>}
+        }}>Cancelar búsqueda</Button>}
       </div>
     );
 
@@ -257,17 +258,14 @@ export default function Import({ onDone }: { onDone: () => void }) {
         {phase.failed.length > 0 && (
           <div className="mt-4 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-300">
             <p>Pendientes de confirmar: {phase.failed.map((p) => displayTitle(p.media)).join(', ')}</p>
-            <button
-              className="mt-2 rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line"
-              onClick={() => runImport(phase)}
-            >
+            <Button className="mt-2" onClick={() => runImport(phase)}>
               Reintentar los pendientes
-            </button>
+            </Button>
           </div>
         )}
-        <button onClick={onDone} className="bg-accent-gradient mt-6 rounded-xl px-5 py-2.5 font-medium text-white">
+        <Button variant="primary" onClick={onDone} className="mt-6 px-5">
           Ver lo que estoy siguiendo
-        </button>
+        </Button>
       </div>
     );
 
@@ -304,13 +302,9 @@ export default function Import({ onDone }: { onDone: () => void }) {
               .join(', ')}
             {errored.length > 4 ? '…' : ''}
           </span>
-          <button
-            disabled={retrying}
-            onClick={retryFailedSearches}
-            className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-white hover:bg-line disabled:opacity-50"
-          >
+          <Button disabled={retrying} onClick={retryFailedSearches}>
             {retrying ? 'Buscando…' : 'Reintentar'}
-          </button>
+          </Button>
           {retrying && <RateLimitNotice />}
         </div>
       )}
@@ -327,16 +321,12 @@ export default function Import({ onDone }: { onDone: () => void }) {
       </ul>
 
       <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] mt-6 flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 backdrop-blur md:bottom-4">
-        <button className="min-h-11 rounded-xl px-3 text-sm text-muted hover:text-white" onClick={() => setPhase({ name: 'upload' })}>
+        <Button variant="ghost" onClick={() => setPhase({ name: 'upload' })}>
           Cancelar
-        </button>
-        <button
-          disabled={selectedCount === 0}
-          onClick={() => runImport()}
-          className="bg-accent-gradient rounded-xl px-5 py-2.5 font-medium text-white disabled:opacity-40"
-        >
+        </Button>
+        <Button variant="primary" disabled={selectedCount === 0} onClick={() => runImport()} className="px-5">
           Importar {plural(selectedCount, 'anime')}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -424,12 +414,9 @@ function Sources({
                 La extensión lee tu historial usando la sesión de Crunchyroll de este navegador. Tenés que tener la
                 sesión iniciada en crunchyroll.com.
               </p>
-              <button
-                onClick={onCrunchyroll}
-                className="bg-accent-gradient mt-auto rounded-xl px-4 py-3 font-medium text-white"
-              >
+              <Button variant="primary" onClick={onCrunchyroll} className="mt-auto w-full">
                 Importar desde Crunchyroll
-              </button>
+              </Button>
               <p className="mt-3 text-xs text-muted">
                 ¿Hay una versión nueva?{' '}
                 <a className="text-accent underline" href={EXTENSION_ZIP} download>
@@ -572,7 +559,7 @@ function CandidateRow({
               className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-sm outline-none focus:border-accent"
               aria-label="Buscar en AniList" placeholder="Buscar en AniList"
             />
-            <button className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-sm hover:bg-line">{loading ? 'Buscando…' : 'Buscar'}</button>
+            <Button type="submit">{loading ? 'Buscando…' : 'Buscar'}</Button>
           </form>
           <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {options.map((m) => (

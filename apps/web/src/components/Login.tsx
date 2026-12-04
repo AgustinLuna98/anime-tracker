@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { getClientId, loginUrl, redirectUrl, setClientId } from '../auth.ts';
+import Button from './ui/Button.tsx';
 
 export default function Login({ initialError }: { initialError?: string | null }) {
   const [clientId, setId] = useState(() => getClientId());
@@ -22,25 +23,27 @@ export default function Login({ initialError }: { initialError?: string | null }
               <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="h-4 w-4 accent-[#ff5c8a]" />
               Recordarme en este dispositivo
             </label>
-            <button
+            <Button
+              variant="primary"
               onClick={() => {
                 try { location.assign(loginUrl(clientId, remember)); }
                 catch { setError(/^\d+$/.test(clientId) ? 'Habilitá el almacenamiento de la pestaña para iniciar sesión.' : 'El Client ID debe contener solo números.'); }
               }}
-              className="bg-accent-gradient mt-6 block w-full rounded-xl px-4 py-3 text-center font-medium text-white"
+              className="mt-6 w-full py-3"
             >
               Entrar con AniList
-            </button>
+            </Button>
             {!import.meta.env.VITE_ANILIST_CLIENT_ID && (
-              <button
-                className="mt-2 min-h-11 w-full text-sm text-muted hover:text-white"
+              <Button
+                variant="ghost"
+                className="mt-2 w-full"
                 onClick={() => {
                   setClientId(null);
                   setId(null);
                 }}
               >
                 Cambiar Client ID
-              </button>
+              </Button>
             )}
           </>
         ) : (
@@ -80,7 +83,7 @@ export default function Login({ initialError }: { initialError?: string | null }
                 placeholder="Client ID, ej. 12345"
                 className="min-w-0 flex-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-white outline-none focus:border-accent"
               />
-              <button className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2 text-white hover:bg-line">Guardar</button>
+              <Button type="submit" className="px-4">Guardar</Button>
             </form>
           </div>
         )}

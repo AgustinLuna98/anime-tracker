@@ -14,6 +14,7 @@ import { useExtension } from './extension.ts';
 import { useRateLimitPause } from './useRateLimitPause.ts';
 
 import { readTab, screenNames, tabKey, type Screen } from './navigation.ts';
+import Button from './components/ui/Button.tsx';
 import EmptyState from './components/ui/EmptyState.tsx';
 
 export default function App({ loginError }: { loginError?: string | null }) {
@@ -92,13 +93,13 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
             ? 'AniList limitó las consultas.'
             : viewer.error?.message ?? 'No se pudo conectar con AniList.'}</p>
         <div className="mt-4 flex gap-3">
-          <button className="min-h-11 rounded-xl border border-line bg-surface-2 px-4 py-2 text-text hover:bg-surface-3 tabular-nums disabled:cursor-wait disabled:opacity-70"
+          <Button className="px-4 tabular-nums disabled:cursor-wait disabled:opacity-70"
             disabled={seconds > 0} onClick={() => viewer.refetch()}>
             {seconds > 0 ? `Reintentando en ${seconds} s` : 'Reintentar'}
-          </button>
-          <button className="min-h-11 rounded-xl px-4 py-2 text-muted hover:bg-surface-2 hover:text-text" onClick={onLogout}>
+          </Button>
+          <Button variant="ghost" className="px-4" onClick={onLogout}>
             Cerrar sesión
-          </button>
+          </Button>
         </div>
       </FullScreen>
     );

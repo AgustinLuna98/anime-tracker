@@ -21,6 +21,7 @@ import {
   type RecFilters,
 } from '../recommendations.ts';
 import { useSession } from '../session.tsx';
+import Button from './ui/Button.tsx';
 import RateLimitNotice from './RateLimitNotice.tsx';
 import RecCard from './RecCard.tsx';
 import RecRow from './RecRow.tsx';
@@ -160,13 +161,13 @@ export default function Recommendations() {
               </option>
             </select>
           </label>
-          <button
+          <Button
             onClick={recs.refresh}
             disabled={recs.stage !== null}
-            className="min-h-11 rounded-xl bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-white disabled:opacity-50"
+            className="text-muted hover:text-text"
           >
             {recs.stage !== null ? 'Actualizando…' : 'Actualizar'}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -181,13 +182,9 @@ export default function Recommendations() {
               ? 'Consultando Crunchyroll… puede abrirse una pestaña un momento.'
               : `${plural(missing.length, 'anime')} sin dato de doblaje de Crunchyroll.`}
           </span>
-          <button
-            onClick={checkCrunchyroll}
-            disabled={checking}
-            className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-text hover:bg-surface-3 disabled:opacity-50"
-          >
+          <Button onClick={checkCrunchyroll} disabled={checking}>
             Consultar doblajes en Crunchyroll
-          </button>
+          </Button>
           {checkError && <p className="w-full text-amber-200">{checkError}</p>}
         </div>
       )}
@@ -196,9 +193,9 @@ export default function Recommendations() {
       {recs.error && (
         <div className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-200">
           <span>No pude terminar de armar las recomendaciones: {recs.error}</span>
-          <button onClick={recs.refresh} className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-text hover:bg-surface-3">
+          <Button onClick={recs.refresh}>
             Reintentar
-          </button>
+          </Button>
         </div>
       )}
 

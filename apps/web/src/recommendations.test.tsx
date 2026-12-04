@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import RecCard from './components/RecCard.tsx';
 import { allItems, selectVisibleRows, crunchyrollLink, toDubRequest, useRecommendations, type RecommendationsState } from './recommendations.ts';
 
 vi.mock('@anime-tracker/core', async (original) => ({
@@ -81,4 +82,12 @@ it('deduplica las tarjetas visibles, conserva las acciones de retomar y repone t
   expect(visible.forYou[0]?.media.id).toBe(3);
   expect(ids).toContain(41);
   expect(ids.every(id => id % 2 === 1)).toBe(true);
+});
+
+it('el enlace de la portada en RecCard expone el título como nombre accesible', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<RecCard item={item} badge={null} unconfirmed={false} canPlan onPlan={async () => {}} />));
+  expect(host.querySelector('a')?.getAttribute('aria-label')).toBe('Example en AniList');
+  await act(async () => root.unmount());
 });

@@ -82,6 +82,7 @@ export default function RecCard({
         target="_blank"
         rel="noreferrer"
         className="block rounded-xl"
+        aria-label={`${title} en AniList`}
         title={`${title} en AniList`}
       >
         <Poster src={media.coverImage.large}>
