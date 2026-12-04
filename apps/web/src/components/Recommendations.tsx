@@ -1,6 +1,5 @@
 import {
   dubBadge,
-  filterRow,
   genreLabel,
   passesDub,
   passesScore,
@@ -13,6 +12,7 @@ import { requestDubInfo, useExtension } from '../extension.ts';
 import { plural } from '../format.ts';
 import {
   allItems,
+  selectVisibleRows,
   readFilters,
   saveFilters,
   toDubRequest,
@@ -96,8 +96,7 @@ export default function Recommendations() {
     setChecking(false);
   };
 
-  const renderRow = (rowItems: RecItem[], canPlan: boolean) => {
-    const visible = filterRow(rowItems, (item) => view(item).passes);
+  const renderRow = (visible: RecItem[], canPlan: boolean) => {
     return {
       empty: visible.length === 0,
       resetKey: visible.map((i) => i.media.id).join(','),
@@ -120,25 +119,25 @@ export default function Recommendations() {
     };
   };
 
-  const rows = recs.rows;
+  const rows = recs.rows && selectVisibleRows(recs.rows, item => view(item).passes);
   const early = recs.stage === 'profile' || recs.stage === 'genres';
   const forYou = rows ? renderRow(rows.forYou, true) : null;
-  const resume = rows && rows.resume.length > 0 ? renderRow(rows.resume, false) : null;
+  const resume = rows && recs.rows!.resume.length > 0 ? renderRow(rows.resume, false) : null;
 
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Recomendaciones</h1>
+          <h2 className="font-display text-[22px] font-semibold">Recomendaciones</h2>
           <p className="text-sm text-muted">Lo que no viste o dejaste por la mitad, según lo que más mirás.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-sm">
+          <label className="flex items-center min-h-11 max-w-full gap-2 rounded-xl border border-line bg-surface px-3 text-sm">
             <span className="text-muted">Puntaje</span>
             <select
               value={filters.minScore}
               onChange={(e) => setFilter({ minScore: Number(e.target.value) as MinScore })}
-              className="bg-transparent text-white outline-none [&>option]:bg-surface"
+              className="min-w-0 min-h-11 bg-transparent text-text [&>option]:bg-surface"
             >
               {SCORE_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -147,12 +146,12 @@ export default function Recommendations() {
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-2 rounded-lg bg-surface px-3 py-1.5 text-sm">
+          <label className="flex items-center min-h-11 max-w-full gap-2 rounded-xl border border-line bg-surface px-3 text-sm">
             <span className="text-muted">Doblaje</span>
             <select
               value={dubFilter}
               onChange={(e) => setFilter({ dub: e.target.value as DubFilter })}
-              className="bg-transparent text-white outline-none [&>option]:bg-surface"
+              className="min-w-0 min-h-11 bg-transparent text-text [&>option]:bg-surface"
             >
               <option value="all">Todos</option>
               <option value="spanish">Con doblaje en español</option>
@@ -164,7 +163,7 @@ export default function Recommendations() {
           <button
             onClick={recs.refresh}
             disabled={recs.stage !== null}
-            className="rounded-lg bg-surface px-3 py-1.5 text-sm text-muted hover:text-white disabled:opacity-50"
+            className="min-h-11 rounded-xl bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-white disabled:opacity-50"
           >
             {recs.stage !== null ? 'Actualizando…' : 'Actualizar'}
           </button>
@@ -172,7 +171,7 @@ export default function Recommendations() {
       </div>
 
       {!dubCapable && (
-        <p className="-mt-4 mb-6 text-right text-xs text-muted">Solo latino: Necesita la extensión (en la compu)</p>
+        <p className="-mt-3 mb-5 text-sm text-muted">Solo latino: Necesita la extensión (en la compu)</p>
       )}
 
       {dubCapable && recs.stage === null && missing.length > 0 && (
@@ -185,7 +184,7 @@ export default function Recommendations() {
           <button
             onClick={checkCrunchyroll}
             disabled={checking}
-            className="rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line disabled:opacity-50"
+            className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-text hover:bg-surface-3 disabled:opacity-50"
           >
             Consultar doblajes en Crunchyroll
           </button>
@@ -197,7 +196,7 @@ export default function Recommendations() {
       {recs.error && (
         <div className="my-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-500/10 px-4 py-3 text-sm text-red-200">
           <span>No pude terminar de armar las recomendaciones: {recs.error}</span>
-          <button onClick={recs.refresh} className="rounded-lg bg-surface-2 px-3 py-1.5 text-white hover:bg-line">
+          <button onClick={recs.refresh} className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 py-1.5 text-text hover:bg-surface-3">
             Reintentar
           </button>
         </div>
@@ -211,8 +210,8 @@ export default function Recommendations() {
               ? `Armado con lo que más mirás: ${joinGenres(recs.topGenres)}.`
               : 'Cuando termines algunos animes, esta fila se arma con tus géneros. Por ahora, los mejor puntuados.'
           }
-          loading={!forYou || (rows!.forYou.length === 0 && early)}
-          empty={forYou?.empty}
+          loading={early && !forYou?.cards.length}
+          empty={!forYou || forYou.empty}
           resetKey={forYou?.resetKey}
         >
           {forYou?.cards}
@@ -226,6 +225,7 @@ export default function Recommendations() {
         )}
 
         {rows?.byGenre.map((row, i) => {
+          if (!early && !row.items.length) return null;
           const r = renderRow(row.items, true);
           return (
             <RecRow

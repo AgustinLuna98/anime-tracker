@@ -57,23 +57,24 @@ export default function RecRow({
 
   const page = (direction: 1 | -1) => {
     const el = scroller.current;
-    if (el) el.scrollBy({ left: direction * Math.max(el.clientWidth - ARROW_OVERLAP, ARROW_OVERLAP), behavior: 'smooth' });
+    if (el) el.scrollBy({ left: direction * Math.max(el.clientWidth - ARROW_OVERLAP, ARROW_OVERLAP), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
 
-  const arrow = 'absolute top-[115px] z-10 hidden h-10 w-10 items-center justify-center rounded-full bg-black/75 text-2xl leading-none text-white shadow-lg ring-1 ring-white/15 hover:bg-black sm:flex';
+  const arrow = 'absolute top-[115px] z-10 hidden h-11 w-11 items-center justify-center rounded-full bg-black/75 text-2xl leading-none text-white shadow-lg ring-1 ring-white/15 hover:bg-black sm:flex';
 
   return (
     <section className="mb-8">
       <div className="mb-3">
-        <h2 className="text-lg font-semibold">{title}</h2>
+        <h3 className="font-display text-lg font-semibold">{title}</h3>
         {note && <p className="text-sm text-muted">{note}</p>}
       </div>
       {loading ? (
-        <div className="-mx-4 flex gap-3 overflow-hidden px-4">
+        <div role="status"><p className="mb-3 text-sm text-muted">Cargando recomendaciones…</p>
+        <div aria-hidden="true" className="flex gap-3 overflow-hidden">
           {Array.from({ length: 7 }, (_, i) => (
-            <div key={i} className="aspect-[2/3] w-[150px] shrink-0 animate-pulse rounded-xl bg-surface sm:w-[180px]" />
+            <div key={i} className="aspect-[2/3] w-44 shrink-0 animate-pulse rounded-xl bg-surface sm:w-48" />
           ))}
-        </div>
+        </div></div>
       ) : empty ? (
         <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted">Nada con estos filtros</p>
       ) : (

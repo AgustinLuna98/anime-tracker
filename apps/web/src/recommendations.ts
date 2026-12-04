@@ -1,6 +1,7 @@
 import {
   addToPlanning,
   buildRows,
+  filterRow,
   buildTasteProfile,
   fetchGenreRows,
   fetchProfile,
@@ -109,6 +110,25 @@ export function allItems(rows: RecRows): RecItem[] {
     if (!seen.has(item.media.id)) seen.set(item.media.id, item);
   }
   return [...seen.values()];
+}
+
+/** Reserva los títulos que ya se empezaron para la fila con editor de progreso.
+ * Solo los episodios visibles ocupan lugar: al filtrar se vuelve a llenar cada fila.
+ */
+export function selectVisibleRows(rows: RecRows, passes: (item: RecItem) => boolean): RecRows {
+  const shown = new Set<number>();
+  const select = (items: RecItem[]) => {
+    const unique = new Set(shown);
+    const visible = filterRow(items, item => {
+      if (unique.has(item.media.id) || !passes(item)) return false;
+      unique.add(item.media.id);
+      return true;
+    });
+    for (const item of visible) shown.add(item.media.id);
+    return visible;
+  };
+  const resume = select(rows.resume);
+  return { resume, forYou: select(rows.forYou), byGenre: rows.byGenre.map(row => ({ ...row, items: select(row.items) })) };
 }
 
 export type RecStage = 'profile' | 'genres' | 'favorites' | 'dub' | null;
