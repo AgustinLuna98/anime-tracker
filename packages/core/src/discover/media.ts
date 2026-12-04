@@ -75,26 +75,28 @@ function stripRelations(m: ChainMedia): RelationNode {
 
 // ---------------------------------------------------------------- otras relaciones
 
-const RELATION_LABELS: Record<string, string> = {
-  PREQUEL: 'Precuela',
-  SEQUEL: 'Secuela',
-  PARENT: 'Historia principal',
-  SIDE_STORY: 'Historia paralela',
-  SPIN_OFF: 'Spin-off',
-  ALTERNATIVE: 'Versión alternativa',
-  ADAPTATION: 'Adaptación',
-  SOURCE: 'Fuente original',
-  SUMMARY: 'Resumen',
-  COMPILATION: 'Recopilación',
-  CONTAINS: 'Contiene',
-  CHARACTER: 'Personajes en común',
-  OTHER: 'Otra relación',
-};
+// Map (no objeto plano): `relationType` viene de AniList y "constructor" o "__proto__"
+// no pueden encontrar nada heredado.
+const RELATION_LABELS: ReadonlyMap<string, string> = new Map([
+  ['PREQUEL', 'Precuela'],
+  ['SEQUEL', 'Secuela'],
+  ['PARENT', 'Historia principal'],
+  ['SIDE_STORY', 'Historia paralela'],
+  ['SPIN_OFF', 'Spin-off'],
+  ['ALTERNATIVE', 'Versión alternativa'],
+  ['ADAPTATION', 'Adaptación'],
+  ['SOURCE', 'Fuente original'],
+  ['SUMMARY', 'Resumen'],
+  ['COMPILATION', 'Recopilación'],
+  ['CONTAINS', 'Contiene'],
+  ['CHARACTER', 'Personajes en común'],
+  ['OTHER', 'Otra relación'],
+]);
 
-const RELATION_ORDER = Object.keys(RELATION_LABELS);
+const RELATION_ORDER = [...RELATION_LABELS.keys()];
 
 export function relationLabel(relationType: string): string {
-  return RELATION_LABELS[relationType] ?? 'Otra relación';
+  return RELATION_LABELS.get(relationType) ?? 'Otra relación';
 }
 
 export interface RelationGroup {
@@ -132,15 +134,26 @@ export function groupRelations(edges: RelationEdgeFull[]): RelationGroup[] {
 
 // ---------------------------------------------------------------- sinopsis
 
-const ALLOWED: Record<string, 'b' | 'i' | 'br'> = { b: 'b', strong: 'b', i: 'i', em: 'i', br: 'br' };
+// Map (no objeto plano): el nombre de la etiqueta viene de la sinopsis; <constructor> o
+// <toString> no pueden encontrar nada heredado del prototipo.
+const ALLOWED: ReadonlyMap<string, 'b' | 'i' | 'br'> = new Map([
+  ['b', 'b'],
+  ['strong', 'b'],
+  ['i', 'i'],
+  ['em', 'i'],
+  ['br', 'br'],
+]);
 const DROP_CONTENT = new Set(['script', 'style', 'iframe', 'object', 'noscript', 'template']);
 const ENTITY = /^&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});/i;
 
 /**
  * Sinopsis de AniList (HTML) lista para mostrar: solo <br>, <i> y <b>, sin atributos.
- * El resto de las etiquetas se quita (se conserva el texto, salvo script/style), los
- * comentarios se eliminan, `<` `>` y `&` sueltos se escapan y las etiquetas quedan
- * balanceadas. El resultado es seguro para insertar como HTML.
+ * El resto de las etiquetas se quita (se conserva el texto); el contenido de
+ * script/style/iframe… se descarta solo si la etiqueta se abre y se cierra (un
+ * `<script/>` autocerrado o sin cierre se quita solo, sin perder lo que sigue). Los
+ * comentarios se eliminan, `<` `>` `&` y comillas sueltos se escapan, las etiquetas
+ * quedan balanceadas y lo que no parece una etiqueta ("<__proto__>", "a < b") queda como
+ * texto escapado. El resultado es seguro para insertar como HTML.
  */
 export function sanitizeSynopsis(html: string | null | undefined): string {
   if (!html) return '';
@@ -163,10 +176,13 @@ export function sanitizeSynopsis(html: string | null | undefined): string {
           continue;
         }
         if (!closing && DROP_CONTENT.has(name)) {
-          dropping = name;
+          // Solo se descarta el contenido si hay un cierre más adelante; autocerrada o sin
+          // cierre, se quita únicamente la etiqueta.
+          const selfClosing = m[3] === '/';
+          if (!selfClosing && new RegExp(`</${name}\\s*>`, 'i').test(src.slice(i))) dropping = name;
           continue;
         }
-        const tag = ALLOWED[name];
+        const tag = ALLOWED.get(name);
         if (tag === 'br') out += '<br>';
         else if (tag && !closing) {
           open.push(tag);

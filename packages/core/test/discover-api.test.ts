@@ -128,6 +128,25 @@ describe('fetchMediaDetail', () => {
     expect(bodies()[0]!.query).toContain('description(asHtml: true)');
   });
 
+  it('solo deja imágenes https (portada, banner, relaciones y recomendaciones)', async () => {
+    fetchMock.mockResolvedValueOnce(
+      ok({
+        Media: {
+          ...card(10, { coverImage: { extraLarge: 'javascript:alert(1)', large: 'https://s4.anilist.co/c.jpg', color: '#fff' } }),
+          type: 'ANIME',
+          bannerImage: 'http://x/b.jpg',
+          relations: { edges: [{ relationType: 'SIDE_STORY', node: { ...rnode(11), coverImage: { large: 'data:image/png;base64,AA' } } }] },
+          recommendations: { nodes: [{ mediaRecommendation: card(20, { coverImage: { extraLarge: 'https://s4.anilist.co/r.jpg', large: null, color: null } }) }] },
+        },
+      }),
+    );
+    const d = await settle(fetchMediaDetail(10));
+    expect(d.coverImage).toEqual({ extraLarge: null, large: 'https://s4.anilist.co/c.jpg', color: '#fff' });
+    expect(d.bannerImage).toBeNull();
+    expect(d.relations[0]!.node.coverImage?.large).toBeNull();
+    expect(d.recommendations[0]!.coverImage.extraLarge).toBe('https://s4.anilist.co/r.jpg');
+  });
+
   it('un tráiler que no es de YouTube no se ofrece', async () => {
     fetchMock.mockResolvedValueOnce(ok({ Media: { ...card(1), trailer: { id: 'x', site: 'dailymotion' } } }));
     expect((await settle(fetchMediaDetail(1))).trailerUrl).toBeNull();
@@ -167,6 +186,22 @@ describe('fetchAiringSchedules', () => {
     expect(r.truncated).toBe(false);
     expect(bodies().map((b) => b.variables.page)).toEqual([1, 2]);
     expect(bodies()[0]!.variables).toMatchObject({ from: 100, to: 200, perPage: 50 });
+  });
+
+  it('la portada de una emisión solo si es https', async () => {
+    fetchMock.mockResolvedValueOnce(
+      ok({
+        Page: {
+          pageInfo: { hasNextPage: false },
+          airingSchedules: [airing(1, 1, { coverImage: { large: 'javascript:x', color: '#000' } }), airing(2, 2, { coverImage: { large: 'https://s4.anilist.co/a.jpg', color: null } })],
+        },
+      }),
+    );
+    const r = await settle(fetchAiringSchedules({ from: 0, to: 1 }));
+    expect(r.items.map((i) => i.media.coverImage)).toEqual([
+      { large: null, color: '#000' },
+      { large: 'https://s4.anilist.co/a.jpg', color: null },
+    ]);
   });
 
   it('avisa si se cortó por el tope de páginas', async () => {
