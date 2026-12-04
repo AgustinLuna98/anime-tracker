@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App.tsx';
 import { REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
+import { SEASON_CACHE_PREFIX } from './calendar.ts';
 
 vi.mock('@anime-tracker/core', async (original) => ({
   ...(await original<typeof core>()), fetchViewer: vi.fn(), abortAniListRequests: vi.fn(),
@@ -159,4 +160,26 @@ it.each(['rate-limit', 'network'] as const)('bloquea el reintento durante la pau
     await act(async () => retry.click());
     expect(core.fetchViewer).toHaveBeenCalledTimes(2);
   } finally { vi.useRealTimers(); }
+});
+
+it('borra el caché del calendario ante un 401 y ante un cierre o cambio de cuenta en otra pestaña', async () => {
+  session();
+  localStorage.setItem(`${SEASON_CACHE_PREFIX}7`, JSON.stringify({ '2026-11-30': { at: Date.now(), truncated: false, items: [] } }));
+  core.configureAniListClient({ minIntervalMs: 0 });
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+  vi.mocked(core.fetchViewer).mockImplementation(() => new Promise(() => {}));
+  await render();
+  await act(async () => {
+    await expect(core.fetchListProgress('ficticio', 1)).rejects.toMatchObject({ status: 401 });
+  });
+  expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}7`)).toBeNull();
+
+  // Reingreso y cierre desde otra pestaña (sin pasar por logout() local)
+  session();
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+  localStorage.setItem(`${SEASON_CACHE_PREFIX}7`, JSON.stringify({ '2026-11-30': { at: Date.now(), truncated: false, items: [] } }));
+  localStorage.removeItem(SESSION_ID_KEY);
+  localStorage.removeItem(REMEMBERED_KEY);
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+  expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}7`)).toBeNull();
 });

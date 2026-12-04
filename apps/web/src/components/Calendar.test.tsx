@@ -3,8 +3,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { logout, REMEMBERED_KEY, SESSION_ID_KEY } from '../auth.ts';
 import {
+  SEASON_CACHE_PREFIX,
   SEASON_CACHE_TTL_MS,
+  clearSeasonCache,
   formatDayLabel,
   formatWeekRangeLabel,
   listBadgeFor,
@@ -157,6 +160,79 @@ describe('utilidades de calendario y caché', () => {
       tone: 'muted',
     });
     expect(listBadgeFor(base)).toBeNull();
+  });
+
+  it('rechaza hosts falsificados en todas las plataformas admitidas y acepta subdominios oficiales', () => {
+    const platforms = [
+      'Crunchyroll',
+      'Netflix',
+      'Amazon Prime Video',
+      'Prime Video',
+      'Disney Plus',
+      'Disney+',
+      'Max',
+      'HBO Max',
+      'Anime Onegai',
+      'Pluto TV',
+      'YouTube',
+    ];
+    for (const site of platforms) {
+      expect(
+        pickStreamingLink([
+          { site, url: 'https://evil.example/login', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+        ]),
+      ).toBeNull();
+    }
+    expect(
+      pickStreamingLink([
+        { site: 'Max', url: 'https://play.max.com/show/abc', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+      ]),
+    ).toEqual({ site: 'Max', url: 'https://play.max.com/show/abc' });
+    expect(
+      pickStreamingLink([
+        { site: 'Disney+', url: 'https://www.disneyplus.com/series/medalist', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+      ]),
+    ).toEqual({ site: 'Disney+', url: 'https://www.disneyplus.com/series/medalist' });
+  });
+
+  it('descarta entradas de caché con elementos corruptos, URLs inválidas o claves de prototipo', () => {
+    const t0 = Date.parse('2026-12-03T15:00:00Z');
+    const valid = makeAiring(1, 50, 4, '2026-12-03T16:30:00Z');
+    const badEntries = [
+      [null],
+      [{ id: '1', episode: 1, airingAt: 10, media: valid.media }],
+      [{ ...valid, media: { ...valid.media, title: null } }],
+      [{ ...valid, media: { ...valid.media, siteUrl: 'javascript:alert(1)' } }],
+      [{ ...valid, media: { ...valid.media, coverImage: { large: 'http://inseguro.example/a.jpg', color: null } } }],
+      [{ ...valid, media: { ...valid.media, externalLinks: [{ site: 'Crunchyroll', url: 'javascript:alert(1)', type: 'STREAMING', isDisabled: false, language: null, notes: null, color: null, icon: null }] } }],
+    ];
+    for (const items of badEntries) {
+      localStorage.setItem(`${SEASON_CACHE_PREFIX}7`, JSON.stringify({ '2026-11-30': { at: t0, truncated: false, items } }));
+      expect(readSeasonCache(7, '2026-11-30', t0 + 1000)).toBeNull();
+    }
+    localStorage.setItem(`${SEASON_CACHE_PREFIX}7`, JSON.stringify({ '2026-11-30': { at: t0, truncated: false, items: [valid] } }));
+    expect(readSeasonCache(7, 'constructor', t0 + 1000)).toBeNull();
+    expect(readSeasonCache(7, '__proto__', t0 + 1000)).toBeNull();
+  });
+
+  it('borra todo el caché del calendario al llamar logout() y clearSeasonCache()', () => {
+    const t0 = Date.parse('2026-12-03T15:00:00Z');
+    const valid = makeAiring(1, 50, 4, '2026-12-03T16:30:00Z');
+    writeSeasonCache(7, '2026-11-30', { items: [valid], truncated: false }, t0);
+    writeSeasonCache(99, '2026-11-30', { items: [valid], truncated: false }, t0);
+    localStorage.setItem(SESSION_ID_KEY, 'sesion-12345678');
+    localStorage.setItem(REMEMBERED_KEY, JSON.stringify({ token: 'tok', sessionId: 'sesion-12345678', expiresAt: t0 + 60_000 }));
+    localStorage.setItem('anime-tracker.client-id', '12345');
+
+    logout('sesion-12345678');
+
+    expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}7`)).toBeNull();
+    expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}99`)).toBeNull();
+    expect(localStorage.getItem('anime-tracker.client-id')).toBe('12345');
+
+    writeSeasonCache(7, '2026-11-30', { items: [valid], truncated: false }, t0);
+    clearSeasonCache();
+    expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}7`)).toBeNull();
   });
 });
 
@@ -335,5 +411,29 @@ describe('Calendar UI', () => {
     await act(async () => allBtn.click());
     expect(thuSection.className).not.toContain('hidden');
     expect(satSection.className).not.toContain('hidden');
+  });
+
+  it('recarga desde AniList si el caché de Toda la temporada está corrupto y oculta "Ver" ante hosts inválidos', async () => {
+    localStorage.setItem(`${SEASON_CACHE_PREFIX}7`, JSON.stringify({ '2026-11-30': { at: Date.now(), truncated: false, items: [null] } }));
+    const spoofed = makeAiring(15, 300, 2, '2026-12-03T16:30:00Z', {
+      title: { romaji: 'Anime Seguro', english: null, native: null, userPreferred: 'Anime Seguro' },
+      coverImage: { large: 'http://inseguro.example/portada.jpg', color: null },
+      externalLinks: [
+        { site: 'Disney Plus', url: 'https://evil.example/login', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+      ],
+    });
+    vi.mocked(core.fetchAiringSchedules)
+      .mockResolvedValueOnce({ items: [], truncated: false })
+      .mockResolvedValueOnce({ items: [spoofed], truncated: false });
+
+    await renderCalendar();
+    const seasonBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Toda la temporada')!;
+    await act(async () => seasonBtn.click());
+    await flush();
+
+    expect(core.fetchAiringSchedules).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('Anime Seguro');
+    expect(host.querySelector('a[href*="evil.example"]')).toBeNull();
+    expect(host.querySelector('img[src*="inseguro.example"]')).toBeNull();
   });
 });

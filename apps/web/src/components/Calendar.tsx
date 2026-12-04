@@ -190,7 +190,7 @@ export default function Calendar({ now }: { now?: Date }) {
 
       <RateLimitNotice />
 
-      {scope === 'season' && activeQuery.data?.truncated && (
+      {activeQuery.data?.truncated && (
         <p role="status" className="rounded-xl border border-warning/35 bg-surface px-4 py-2.5 text-sm text-muted">
           Hay muchos estrenos esta semana; se muestran los primeros {totalEpisodes} episodios.
         </p>
@@ -368,7 +368,7 @@ function CalendarEpisodeCard({
   const badge = listBadgeFor(item, watchingMap);
   const stream = pickStreamingLink(item.media.externalLinks);
   const anilistUrl = providerLink(item.media.siteUrl, 'anilist')?.href ?? null;
-  const cover = item.media.coverImage?.large ?? null;
+  const cover = providerLink(item.media.coverImage?.large)?.href ?? null;
 
   return (
     <article className="flex h-full min-w-0 items-stretch gap-3 rounded-xl border border-line bg-surface p-2.5 transition-colors hover:border-surface-3">
