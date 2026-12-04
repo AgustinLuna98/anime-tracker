@@ -1,6 +1,9 @@
 import { fetchWatching, saveEntry, type MediaListEntry, type ProgressUpdate } from '@anime-tracker/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSession } from '../session.tsx';
+import EmptyState from './ui/EmptyState.tsx';
+import Button from './ui/Button.tsx';
+import Icon, { type IconName } from './ui/Icon.tsx';
 import AnimeCard from './AnimeCard.tsx';
 import RateLimitNotice from './RateLimitNotice.tsx';
 
@@ -85,21 +88,20 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
 
   if (!entries.length)
     return (
-      <div className="mx-auto max-w-md py-16 text-center">
-        <p className="text-lg font-medium">Todavía no estás siguiendo nada</p>
+      <EmptyState icon="watching" title="Todavía no estás siguiendo nada">
         <p className="mt-2 text-muted">
           Acá aparece lo que estás viendo o dejaste en pausa. Si importaste series que ya terminaste, están en
           Completados.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <button onClick={onImport} className="bg-accent-gradient rounded-xl px-5 py-2.5 font-medium text-white">
+          <Button onClick={onImport} variant="primary">
             Importar historial
-          </button>
-          <button onClick={onCompleted} className="rounded-xl bg-surface-2 px-5 py-2.5 font-medium hover:bg-line">
+          </Button>
+          <Button onClick={onCompleted}>
             Ver Completados
-          </button>
+          </Button>
         </div>
-      </div>
+      </EmptyState>
     );
 
   const renderGrid = (list: MediaListEntry[]) => (
@@ -128,13 +130,13 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
       )}
       {active.length > 0 && (
         <section>
-          <h2 className="mb-3 text-lg font-semibold">Viendo <span className="text-muted">· {active.length}</span></h2>
+          <GroupTitle title="Viendo" count={active.length} icon="play" />
           {renderGrid(active)}
         </section>
       )}
       {paused.length > 0 && (
         <section>
-          <h2 className="mb-3 text-lg font-semibold">En pausa <span className="text-muted">· {paused.length}</span></h2>
+          <GroupTitle title="En pausa" count={paused.length} icon="pause" />
           {renderGrid(paused)}
         </section>
       )}
@@ -142,12 +144,21 @@ export default function Watching({ onImport, onCompleted }: { onImport: () => vo
   );
 }
 
+function GroupTitle({ title, count, icon }: { title: string; count: number; icon: IconName }) {
+  return <h2 className="mb-3 flex items-center gap-2.5 font-display text-lg font-medium">
+    <Icon name={icon} className={`size-4 ${icon === 'pause' ? 'text-warning' : 'text-accent'}`} />
+    {title}<span className="rounded-lg bg-surface-2 px-2 py-0.5 font-sans text-xs text-muted tabular-nums">{count}</span>
+    <span aria-hidden="true" className="ml-1 h-px flex-1 bg-line" />
+  </h2>;
+}
+
 export function SkeletonGrid() {
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div role="status"><p className="mb-3 text-sm text-muted">Cargando tu lista…</p>
+    <div aria-hidden="true" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {Array.from({ length: 6 }, (_, i) => (
         <div key={i} className="h-80 animate-pulse rounded-2xl bg-surface" />
       ))}
-    </div>
+    </div></div>
   );
 }

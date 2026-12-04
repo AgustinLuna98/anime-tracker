@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { allItems, crunchyrollLink, toDubRequest, useRecommendations, type RecommendationsState } from './recommendations.ts';
+import RecCard from './components/RecCard.tsx';
+import { allItems, selectVisibleRows, crunchyrollLink, toDubRequest, useRecommendations, type RecommendationsState } from './recommendations.ts';
 
 vi.mock('@anime-tracker/core', async (original) => ({
   ...(await original<typeof core>()), fetchProfile: vi.fn(), fetchGenreRows: vi.fn(),
@@ -68,4 +69,25 @@ it('el puente recibe solo el enlace del proveedor y títulos únicos', () => {
   expect(crunchyrollLink(item)).toBe('https://www.crunchyroll.com/series/prueba');
   expect(toDubRequest(item).titles).toEqual(['Example']);
   expect(crunchyrollLink({ ...item, media: { ...media, externalLinks: [media.externalLinks![0]!] } })).toBeUndefined();
+});
+
+it('deduplica las tarjetas visibles, conserva las acciones de retomar y repone títulos al filtrar', () => {
+  const make = (id: number) => ({ ...item, media: { ...media, id } });
+  const pool = Array.from({ length: 40 }, (_, i) => make(i + 1));
+  const input = { resume: [make(1)], forYou: pool, byGenre: [{ genre: 'Action', items: [...pool, make(41), make(41)] }] };
+  const visible = selectVisibleRows(input, i => i.media.id % 2 === 1);
+  const ids = [...visible.resume, ...visible.forYou, ...visible.byGenre[0]!.items].map(i => i.media.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(visible.resume[0]?.media.id).toBe(1);
+  expect(visible.forYou[0]?.media.id).toBe(3);
+  expect(ids).toContain(41);
+  expect(ids.every(id => id % 2 === 1)).toBe(true);
+});
+
+it('el enlace de la portada en RecCard expone el título como nombre accesible', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<RecCard item={item} badge={null} unconfirmed={false} canPlan onPlan={async () => {}} />));
+  expect(host.querySelector('a')?.getAttribute('aria-label')).toBe('Example en AniList');
+  await act(async () => root.unmount());
 });

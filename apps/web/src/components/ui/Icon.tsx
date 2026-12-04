@@ -1,0 +1,20 @@
+const paths = {
+  watching: 'M3 5h18v14H3z M9.5 9l5 3-5 3z',
+  calendar: 'M3 8h18 M7 3v4m10-4v4 M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z M7 12h2m3 0h2m-7 4h2',
+  discover: 'M21 12a9 9 0 11-18 0 9 9 0 0118 0z M16 8l-2.6 5.4L8 16l2.6-5.4z',
+  list: 'M5 4h14v17l-7-4-7 4z',
+  down: 'm7 10 5 5 5-5',
+  import: 'M12 3v12m-5-5 5 5 5-5 M4 16v4h16v-4',
+  settings: 'M4 7h7m5 0h4M4 17h2m5 0h9 M16 7a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z M11 17a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z',
+  logout: 'M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4',
+  check: 'm5 12 4.5 4.5L19 7',
+  play: 'm7 4 13 8-13 8z',
+  edit: 'm14 5 5 5m-3-7 5 5-12 12-6 1 1-6z',
+  pause: 'M8 5v14M16 5v14',
+};
+export type IconName = keyof typeof paths;
+
+export default function Icon({ name, className = 'size-5' }: { name: IconName; className?: string }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
+    strokeLinecap="round" strokeLinejoin="round" className={className}><path d={paths[name]} /></svg>;
+}
