@@ -2,13 +2,13 @@ import { EXTENSION_ZIP } from '../extension.ts';
 
 export default function ExtensionUpdateNotice() {
   return (
-    <aside aria-label="Actualización de Anime Tracker" className="mx-auto max-w-6xl px-4 py-3">
-      <details className="group overflow-hidden rounded-2xl border border-accent/45 bg-surface shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center gap-3 border-l-4 border-accent px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent sm:px-4 [&::-webkit-details-marker]:hidden">
-          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/15 font-bold text-accent">↻</span>
+    <aside aria-label="Actualización de Anime Tracker" className="extension-update mx-auto w-full max-w-6xl px-4 pt-3 pb-1 sm:px-6">
+      <details className="group overflow-hidden rounded-2xl border border-warning/40 bg-surface">
+        <summary className="flex cursor-pointer list-none items-center gap-3 border-l-4 border-warning px-3 py-3 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent sm:px-4 [&::-webkit-details-marker]:hidden">
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/10 font-bold text-warning">↻</span>
           <span className="min-w-0 flex-1 text-sm font-semibold text-white sm:text-base">Actualizá la extensión</span>
-          <span aria-hidden="true" className="shrink-0 text-xs font-medium text-accent group-open:hidden">Ver pasos ↓</span>
-          <span aria-hidden="true" className="hidden shrink-0 text-xs font-medium text-accent group-open:inline">Cerrar ↑</span>
+          <span aria-hidden="true" className="shrink-0 text-sm font-medium text-text group-open:hidden">Ver pasos ↓</span>
+          <span aria-hidden="true" className="hidden shrink-0 text-sm font-medium text-text group-open:inline">Cerrar ↑</span>
         </summary>
         <div className="border-t border-line px-4 py-4 text-sm leading-relaxed sm:px-5">
           <p>La versión instalada puede seguir vinculada a tu cuenta aunque cierres sesión en la web.</p>

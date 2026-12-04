@@ -2,6 +2,9 @@ import { displayTitle, findStreamingEpisode, releasedEpisodes, type MediaListEnt
 import { useState } from 'react';
 import { plural, timeUntil } from '../format.ts';
 import { providerLink } from '../providerLink.ts';
+import Badge from './ui/Badge.tsx';
+import Button, { buttonStyle } from './ui/Button.tsx';
+import Icon from './ui/Icon.tsx';
 import ProgressBar from './ProgressBar.tsx';
 import ProgressEditor from './ProgressEditor.tsx';
 
@@ -25,81 +28,47 @@ export default function AnimeCard({
   const nextNumber = progress + 1;
   const next = findStreamingEpisode(media.streamingEpisodes, nextNumber);
   const episodeUrl = providerLink(next?.url, next?.site);
+  const host = episodeUrl?.hostname.replace(/^www\./, '');
+  const provider = host === 'crunchyroll.com' ? 'Crunchyroll' : host === 'netflix.com' ? 'Netflix' : host;
   const current = progress > 0 ? findStreamingEpisode(media.streamingEpisodes, progress) : null;
   const image = next?.thumbnail ?? current?.thumbnail ?? media.bannerImage ?? media.coverImage.extraLarge;
   const caughtUp = released !== null && progress >= released && media.nextAiringEpisode !== null;
   const finished = total !== null && progress >= total;
   const remaining = total !== null ? Math.max(0, total - progress) : null;
   const nextTitle = next?.title?.replace(/^(?:episode|episodio)\s*\d+\s*[-–:]\s*/i, '');
-  const accent = media.coverImage.color ?? '#7c5cff';
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface">
-      <div className="relative aspect-video overflow-hidden bg-surface-2">
-        {image && (
-          <img
-            src={image}
-            alt=""
-            loading="lazy"
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-t from-surface via-surface/30 to-transparent" />
-        <span
-          className="absolute left-3 top-3 rounded-full px-2.5 py-1 text-xs font-semibold text-white shadow"
-          style={{ backgroundColor: accent }}
-        >
-          {finished ? 'Terminado' : caughtUp ? 'Al día' : `Sigue: ep ${nextNumber}`}
-        </span>
-        {entry.status === 'PAUSED' && (
-          <span className="absolute right-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white">En pausa</span>
-        )}
-        {media.coverImage.large && (
-          <img
-            src={media.coverImage.large}
-            alt=""
-            loading="lazy"
-            className="absolute bottom-0 left-3 h-24 w-16 translate-y-1/3 rounded-lg border-2 border-surface object-cover shadow-lg"
-          />
-        )}
+    <article className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors hover:border-surface-3">
+      <div className="relative">
+        <div className="relative aspect-[2.65] overflow-hidden bg-surface-2">
+          {image && <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />}
+          <div className="absolute inset-0 bg-linear-to-t from-surface/80 via-transparent to-black/15" />
+          <div className="absolute top-3 right-3"><Badge complete={finished || caughtUp}>
+            {finished || caughtUp ? <Icon name="check" className="size-3.5" /> : <Icon name="play" className="size-3" />}
+            {finished ? 'Terminado' : caughtUp ? 'Al día' : `Sigue: ep ${nextNumber}`}
+          </Badge></div>
+        </div>
+        {media.coverImage.large && <img src={media.coverImage.large} alt="" loading="lazy"
+          className="absolute -bottom-7 left-4 aspect-[2/3] w-14 rounded-lg border-2 border-surface object-cover" />}
       </div>
 
-      <div className="flex flex-1 flex-col gap-3 px-4 pb-4 pt-3">
-        <div className="pl-20">
-          <h3 className="line-clamp-2 font-semibold leading-snug" title={title}>
-            {title}
-          </h3>
+      <div className="flex flex-1 flex-col gap-3 px-4 pt-3 pb-4">
+        <div className={`min-h-12 ${media.coverImage.large ? 'pl-[4.25rem]' : ''}`}>
+          <h3 className="font-display text-lg leading-tight font-semibold" title={title}>{title}</h3>
           {nextTitle && !finished && !caughtUp && (
-            <p className="mt-0.5 line-clamp-1 text-sm text-muted" title={nextTitle}>
-              Ep {nextNumber}: {nextTitle}
-            </p>
+            <p className="mt-1 line-clamp-2 text-sm text-muted" title={nextTitle}>Ep {nextNumber} · {nextTitle}</p>
           )}
         </div>
-
-        <div className="mt-auto space-y-1.5">
-          <div className="flex items-baseline justify-between text-sm">
-            <button
-              type="button"
-              aria-expanded={editing}
-              title="Marcar hasta qué capítulo viste"
-              disabled={busy}
-              onClick={() => setEditing((open) => !open)}
-              className="-mx-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-2"
-            >
-              <b className="text-white">{progress}</b>
-              <span className="text-muted"> / {total ?? '?'} eps</span>
-              <span aria-hidden className="ml-1 text-xs text-muted">✎</span>
+        <div className="mt-auto">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm tabular-nums">
+            <button type="button" aria-expanded={editing} title="Marcar hasta qué capítulo viste" disabled={busy}
+              onClick={() => setEditing(open => !open)} className="-ml-1 flex min-h-11 items-center gap-1 rounded-lg px-1 hover:bg-surface-2">
+              <b>{progress}</b><span className="text-muted">/ {total ?? '?'} eps</span><Icon name="edit" className="ml-1 size-3.5 text-muted" />
             </button>
-            <span className="text-muted">
-              {remaining !== null && remaining > 0 ? `Te faltan ${plural(remaining, 'episodio')}` : finished ? '¡Completo!' : ''}
-            </span>
+            <span className="text-xs text-muted">{remaining !== null && remaining > 0 ? `Te faltan ${plural(remaining, 'episodio')}` : finished ? '¡Completo!' : ''}</span>
           </div>
           <ProgressBar value={progress} max={total} released={released} />
-          {media.nextAiringEpisode && (
-            <p className="text-xs text-muted">
-              Ep {media.nextAiringEpisode.episode} sale en {timeUntil(media.nextAiringEpisode.timeUntilAiring)}
-            </p>
-          )}
+          {media.nextAiringEpisode && <p className="mt-2 text-sm text-muted">Ep {media.nextAiringEpisode.episode} sale en {timeUntil(media.nextAiringEpisode.timeUntilAiring)}</p>}
         </div>
 
         {editing && (
@@ -112,22 +81,13 @@ export default function AnimeCard({
           />
         )}
 
-        <div className="flex gap-2">
-          <button
-            onClick={onIncrement}
-            disabled={saving || finished || caughtUp}
-            className="flex-1 rounded-xl bg-surface-2 px-3 py-2 text-sm font-medium hover:bg-line disabled:opacity-40"
-          >
-            {saving ? 'Guardando…' : `Vi el ep ${nextNumber}`}
-          </button>
+        <div className={`mt-1 grid gap-2 ${episodeUrl && !finished ? 'grid-cols-2 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]' : ''}`}>
+          <Button onClick={onIncrement} disabled={saving || finished || caughtUp} className="px-2">
+            <Icon name="check" className="size-4" />{saving ? 'Guardando…' : `Vi el ep ${nextNumber}`}
+          </Button>
           {episodeUrl && !finished && (
-            <a
-              href={episodeUrl.href}
-              target="_blank"
-              rel="noreferrer"
-              className="bg-accent-gradient rounded-xl px-4 py-2 text-sm font-medium text-white"
-            >
-              Ver en {episodeUrl.hostname.replace(/^www\./, '')}
+            <a aria-label={`Ver en ${provider}`} href={episodeUrl.href} target="_blank" rel="noreferrer" className={`${buttonStyle('primary')} px-2 text-center [overflow-wrap:anywhere]`}>
+              <Icon name="play" className="size-3.5" /><span>Ver<span className="hidden sm:inline"> en {provider}</span></span>
             </a>
           )}
         </div>
