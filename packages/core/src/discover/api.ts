@@ -1,0 +1,305 @@
+import { anilistRequest, type RequestOptions } from '../anilist/client.ts';
+import { buildSeasonChain, currentSeason, sanitizeSynopsis, type SeasonChain } from './media.ts';
+import {
+  AIRING_SCHEDULE_QUERY,
+  DISCOVER_HOME_QUERY,
+  MEDIA_BY_IDS_QUERY,
+  MEDIA_DETAIL_QUERY,
+  SEARCH_MEDIA_QUERY,
+} from './queries.ts';
+import { isMainstreamAiring } from './schedule.ts';
+import type {
+  AiringItem,
+  ChainMedia,
+  ExternalLink,
+  MediaCard,
+  MediaDetail,
+  MediaSeason,
+  RelationEdgeFull,
+} from './types.ts';
+
+/*
+ * Funciones de datos de la Etapa 3. Todas usan la cola de AniList de core: respetan el
+ * límite, las pausas por 429 y se cancelan con `abortAniListRequests(token)` o `signal`.
+ * `token` es opcional: sin sesión no viene `mediaListEntry`.
+ */
+
+type Token = string | null | undefined;
+
+// ---------------------------------------------------------------- normalización
+
+type RawCard = Partial<MediaCard> & { id: number; title: MediaCard['title'] };
+
+function toCard(raw: RawCard): MediaCard {
+  return {
+    id: raw.id,
+    title: raw.title,
+    format: raw.format ?? null,
+    status: raw.status ?? null,
+    episodes: raw.episodes ?? null,
+    season: (raw.season as MediaSeason | null | undefined) ?? null,
+    seasonYear: raw.seasonYear ?? null,
+    coverImage: raw.coverImage ?? { extraLarge: null, large: null, color: null },
+    averageScore: raw.averageScore ?? null,
+    genres: raw.genres ?? [],
+    isAdult: raw.isAdult ?? false,
+    siteUrl: raw.siteUrl ?? null,
+    nextAiringEpisode: raw.nextAiringEpisode ?? null,
+    mediaListEntry: raw.mediaListEntry ?? null,
+  };
+}
+
+function toLinks(raw: Partial<ExternalLink>[] | null | undefined): ExternalLink[] {
+  return (raw ?? [])
+    .filter((l): l is Partial<ExternalLink> & { site: string; url: string } => typeof l?.site === 'string' && typeof l?.url === 'string')
+    .map((l) => ({
+      site: l.site,
+      url: l.url,
+      type: l.type ?? null,
+      language: l.language ?? null,
+      notes: l.notes ?? null,
+      isDisabled: l.isDisabled ?? false,
+      color: l.color ?? null,
+      icon: l.icon ?? null,
+    }));
+}
+
+/** Solo https: un link raro de la API no llega a la interfaz. */
+const httpsOnly = (links: ExternalLink[]) =>
+  links.filter((l) => {
+    try {
+      return new URL(l.url).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  });
+
+function toEdges(raw: { edges?: RelationEdgeFull[] | null } | null | undefined): RelationEdgeFull[] {
+  return (raw?.edges ?? []).filter((e) => e?.node && typeof e.node.id === 'number');
+}
+
+// ---------------------------------------------------------------- búsqueda
+
+export interface SearchFilters {
+  /** 'TV' incluye TV_SHORT. null = todos. */
+  format?: 'TV' | 'MOVIE' | null;
+  /** 'RELEASING' = en emisión, 'FINISHED' = terminado. null = todos. */
+  status?: 'RELEASING' | 'FINISHED' | null;
+  page?: number;
+  perPage?: number;
+}
+
+export const SEARCH_MIN_CHARS = 2;
+
+/**
+ * Busca animes (sin adultos). Con menos de 2 letras no consulta (devuelve vacío):
+ * junto con el debounce de la web cuida el límite de AniList.
+ */
+export async function searchMedia(
+  query: string,
+  filters: SearchFilters = {},
+  token?: Token,
+  opts: RequestOptions = {},
+): Promise<{ items: MediaCard[]; hasNextPage: boolean }> {
+  const search = query.trim();
+  if (search.length < SEARCH_MIN_CHARS) return { items: [], hasNextPage: false };
+  const format_in = filters.format === 'TV' ? ['TV', 'TV_SHORT'] : filters.format === 'MOVIE' ? ['MOVIE'] : undefined;
+  const data = await anilistRequest<{ Page: { pageInfo: { hasNextPage: boolean } | null; media: RawCard[] } }>(
+    SEARCH_MEDIA_QUERY,
+    { search, page: filters.page ?? 1, perPage: filters.perPage ?? 20, format_in, status: filters.status ?? undefined },
+    token,
+    opts,
+  );
+  return {
+    items: (data.Page.media ?? []).filter((m) => !m.isAdult).map(toCard),
+    hasNextPage: data.Page.pageInfo?.hasNextPage ?? false,
+  };
+}
+
+// ---------------------------------------------------------------- Descubrir
+
+export interface DiscoverHome {
+  season: { season: MediaSeason; year: number };
+  seasonal: MediaCard[];
+  trending: MediaCard[];
+}
+
+/** Temporada actual (por popularidad) y Tendencias, en una sola consulta. */
+export async function fetchDiscoverHome(
+  token?: Token,
+  opts: RequestOptions & { now?: Date; perPage?: number } = {},
+): Promise<DiscoverHome> {
+  const season = currentSeason(opts.now);
+  const data = await anilistRequest<{ seasonal: { media: RawCard[] }; trending: { media: RawCard[] } }>(
+    DISCOVER_HOME_QUERY,
+    { season: season.season, seasonYear: season.year, perPage: opts.perPage ?? 20 },
+    token,
+    opts,
+  );
+  const clean = (list: RawCard[] | undefined) => (list ?? []).filter((m) => !m.isAdult).map(toCard);
+  return { season, seasonal: clean(data.seasonal?.media), trending: clean(data.trending?.media) };
+}
+
+// ---------------------------------------------------------------- ficha
+
+type RawDetail = RawCard & {
+  type?: string | null;
+  bannerImage?: string | null;
+  description?: string | null;
+  studios?: { nodes?: { name: string }[] | null } | null;
+  trailer?: { id: string | null; site: string | null } | null;
+  externalLinks?: Partial<ExternalLink>[] | null;
+  relations?: { edges?: RelationEdgeFull[] | null } | null;
+  recommendations?: { nodes?: { mediaRecommendation: RawCard | null }[] | null } | null;
+};
+
+function trailerUrl(trailer: RawDetail['trailer']): string | null {
+  if (!trailer?.id || trailer.site?.toLowerCase() !== 'youtube' || !/^[\w-]{6,20}$/.test(trailer.id)) return null;
+  return `https://www.youtube.com/watch?v=${trailer.id}`;
+}
+
+/** La ficha de un anime: sinopsis saneada, estudio, tráiler, links, relaciones y 6 recomendaciones. */
+export async function fetchMediaDetail(id: number, token?: Token, opts: RequestOptions = {}): Promise<MediaDetail> {
+  const data = await anilistRequest<{ Media: RawDetail }>(MEDIA_DETAIL_QUERY, { id }, token, opts);
+  const m = data.Media;
+  return {
+    ...toCard(m),
+    type: m.type ?? null,
+    bannerImage: m.bannerImage ?? null,
+    synopsis: sanitizeSynopsis(m.description),
+    studios: (m.studios?.nodes ?? []).map((s) => s.name).filter(Boolean),
+    trailerUrl: trailerUrl(m.trailer),
+    externalLinks: httpsOnly(toLinks(m.externalLinks)),
+    relations: toEdges(m.relations),
+    recommendations: (m.recommendations?.nodes ?? [])
+      .map((n) => n.mediaRecommendation)
+      .filter((r): r is RawCard => !!r && !r.isAdult)
+      .map(toCard),
+  };
+}
+
+/** Varios animes con sus relaciones (una consulta). */
+export async function fetchMediaByIds(ids: number[], token?: Token, opts: RequestOptions = {}): Promise<ChainMedia[]> {
+  const unique = [...new Set(ids)].filter((id) => Number.isInteger(id) && id > 0);
+  if (unique.length === 0) return [];
+  const data = await anilistRequest<{ Page: { media: ChainMedia[] } }>(
+    MEDIA_BY_IDS_QUERY,
+    { ids: unique, perPage: Math.min(unique.length, 50) },
+    token,
+    opts,
+  );
+  return (data.Page.media ?? []).map((m) => ({ ...m, relations: { edges: toEdges(m.relations) } }));
+}
+
+/** La ficha como punto de partida de la cadena de temporadas. */
+export function detailAsChainMedia(d: MediaDetail): ChainMedia {
+  return {
+    id: d.id,
+    type: d.type,
+    format: d.format,
+    title: d.title,
+    season: d.season,
+    seasonYear: d.seasonYear,
+    status: d.status,
+    episodes: d.episodes,
+    coverImage: { large: d.coverImage.large },
+    siteUrl: d.siteUrl,
+    mediaListEntry: d.mediaListEntry,
+    relations: { edges: d.relations },
+  };
+}
+
+/**
+ * "Ver toda la cadena": parte de la ficha y resuelve los extremos desconocidos con UNA
+ * consulta (`fetchMediaByIds`), lo que suma hasta 2 niveles más de cada lado (spec §3).
+ */
+export async function fetchSeasonChain(detail: MediaDetail, token?: Token, opts: RequestOptions = {}): Promise<SeasonChain> {
+  const start = detailAsChainMedia(detail);
+  const first = buildSeasonChain(start);
+  if (first.pendingIds.length === 0) return first;
+  const loaded = await fetchMediaByIds(first.pendingIds, token, opts);
+  return buildSeasonChain(start, new Map(loaded.map((m) => [m.id, m])));
+}
+
+// ---------------------------------------------------------------- calendario y avisos
+
+type RawAiring = Omit<AiringItem, 'media'> & {
+  media: Omit<AiringItem['media'], 'externalLinks' | 'mediaListEntry'> & {
+    externalLinks?: Partial<ExternalLink>[] | null;
+    mediaListEntry?: AiringItem['media']['mediaListEntry'];
+  };
+};
+
+function toAiring(raw: RawAiring): AiringItem {
+  return {
+    id: raw.id,
+    episode: raw.episode,
+    airingAt: raw.airingAt,
+    media: {
+      ...raw.media,
+      isAdult: raw.media.isAdult ?? false,
+      mediaListEntry: raw.media.mediaListEntry ?? null,
+      externalLinks: httpsOnly(toLinks(raw.media.externalLinks)),
+    },
+  };
+}
+
+export interface AiringRange {
+  /** Desde (segundos, excluido) y hasta (segundos, excluido), como `weekRange`. */
+  from: number;
+  to: number;
+  /** Solo estos animes ("Lo que sigo"). Sin esto: toda la temporada. */
+  mediaIds?: number[];
+  perPage?: number;
+  /** Tope de páginas (cada una es una consulta). */
+  maxPages?: number;
+}
+
+/**
+ * Emisiones en un rango, paginando de a 50. Con `mediaIds` suele ser 1 consulta; para
+ * "Toda la temporada" son 3–5 y se descartan adultos y videoclips. `truncated` avisa si
+ * quedaron páginas sin leer por el tope.
+ */
+export async function fetchAiringSchedules(
+  range: AiringRange,
+  token?: Token,
+  opts: RequestOptions = {},
+): Promise<{ items: AiringItem[]; truncated: boolean }> {
+  if (range.mediaIds && range.mediaIds.length === 0) return { items: [], truncated: false };
+  const perPage = range.perPage ?? 50;
+  const maxPages = range.maxPages ?? (range.mediaIds ? 2 : 6);
+  const items: AiringItem[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const data = await anilistRequest<{ Page: { pageInfo: { hasNextPage: boolean } | null; airingSchedules: RawAiring[] } }>(
+      AIRING_SCHEDULE_QUERY,
+      { from: range.from, to: range.to, mediaIds: range.mediaIds, page, perPage },
+      token,
+      opts,
+    );
+    items.push(...(data.Page.airingSchedules ?? []).map(toAiring));
+    if (!data.Page.pageInfo?.hasNextPage) {
+      return { items: range.mediaIds ? items : items.filter(isMainstreamAiring), truncated: false };
+    }
+  }
+  return { items: range.mediaIds ? items : items.filter(isMainstreamAiring), truncated: true };
+}
+
+/**
+ * Para avisos y la campanita "Novedades": UNA consulta con los episodios de esos animes
+ * emitidos entre `since` y `now` (ms). Pasá el resultado por `newAiredEpisodes`.
+ */
+export async function fetchAiredSince(
+  mediaIds: number[],
+  since: number,
+  now: number,
+  token?: Token,
+  opts: RequestOptions = {},
+): Promise<AiringItem[]> {
+  if (mediaIds.length === 0 || now <= since) return [];
+  const { items } = await fetchAiringSchedules(
+    { from: Math.floor(since / 1000), to: Math.floor(now / 1000) + 1, mediaIds, maxPages: 1 },
+    token,
+    opts,
+  );
+  return items;
+}
