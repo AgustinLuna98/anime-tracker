@@ -30,6 +30,16 @@ type Token = string | null | undefined;
 
 type RawCard = Partial<MediaCard> & { id: number; title: MediaCard['title'] };
 
+/** Solo imágenes https (una URL rara de la API no llega a un <img src>). */
+export function httpsImage(url: unknown): string | null {
+  if (typeof url !== 'string' || url.length > 2000) return null;
+  try {
+    return new URL(url).protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 function toCard(raw: RawCard): MediaCard {
   return {
     id: raw.id,
@@ -39,7 +49,11 @@ function toCard(raw: RawCard): MediaCard {
     episodes: raw.episodes ?? null,
     season: (raw.season as MediaSeason | null | undefined) ?? null,
     seasonYear: raw.seasonYear ?? null,
-    coverImage: raw.coverImage ?? { extraLarge: null, large: null, color: null },
+    coverImage: {
+      extraLarge: httpsImage(raw.coverImage?.extraLarge),
+      large: httpsImage(raw.coverImage?.large),
+      color: raw.coverImage?.color ?? null,
+    },
     averageScore: raw.averageScore ?? null,
     genres: raw.genres ?? [],
     isAdult: raw.isAdult ?? false,
@@ -75,7 +89,9 @@ const httpsOnly = (links: ExternalLink[]) =>
   });
 
 function toEdges(raw: { edges?: RelationEdgeFull[] | null } | null | undefined): RelationEdgeFull[] {
-  return (raw?.edges ?? []).filter((e) => e?.node && typeof e.node.id === 'number');
+  return (raw?.edges ?? [])
+    .filter((e) => e?.node && typeof e.node.id === 'number')
+    .map((e) => ({ ...e, node: { ...e.node, coverImage: { large: httpsImage(e.node.coverImage?.large) } } }));
 }
 
 // ---------------------------------------------------------------- búsqueda
@@ -165,7 +181,7 @@ export async function fetchMediaDetail(id: number, token?: Token, opts: RequestO
   return {
     ...toCard(m),
     type: m.type ?? null,
-    bannerImage: m.bannerImage ?? null,
+    bannerImage: httpsImage(m.bannerImage),
     synopsis: sanitizeSynopsis(m.description),
     studios: (m.studios?.nodes ?? []).map((s) => s.name).filter(Boolean),
     trailerUrl: trailerUrl(m.trailer),
@@ -238,6 +254,9 @@ function toAiring(raw: RawAiring): AiringItem {
     media: {
       ...raw.media,
       isAdult: raw.media.isAdult ?? false,
+      coverImage: raw.media.coverImage
+        ? { large: httpsImage(raw.media.coverImage.large), color: raw.media.coverImage.color ?? null }
+        : null,
       mediaListEntry: raw.media.mediaListEntry ?? null,
       externalLinks: httpsOnly(toLinks(raw.media.externalLinks)),
     },
