@@ -36,7 +36,6 @@ export default function AnimeCard({
   const finished = total !== null && progress >= total;
   const remaining = total !== null ? Math.max(0, total - progress) : null;
   const nextTitle = next?.title?.replace(/^(?:episode|episodio)\s*\d+\s*[-–:]\s*/i, '');
-  const accent = media.coverImage.color ?? '#7c5cff';
 
   return (
     <article className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors hover:border-surface-3">
@@ -44,7 +43,7 @@ export default function AnimeCard({
         <div className="relative aspect-[2.65] overflow-hidden bg-surface-2">
           {image && <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />}
           <div className="absolute inset-0 bg-linear-to-t from-surface/80 via-transparent to-black/15" />
-          <div className="absolute top-3 right-3"><Badge color={accent}>
+          <div className="absolute top-3 right-3"><Badge complete={finished || caughtUp}>
             {finished || caughtUp ? <Icon name="check" className="size-3.5" /> : <Icon name="play" className="size-3" />}
             {finished ? 'Terminado' : caughtUp ? 'Al día' : `Sigue: ep ${nextNumber}`}
           </Badge></div>
@@ -82,13 +81,13 @@ export default function AnimeCard({
           />
         )}
 
-        <div className={`mt-1 grid gap-2 ${episodeUrl && !finished ? 'grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]' : ''}`}>
+        <div className={`mt-1 grid gap-2 ${episodeUrl && !finished ? 'grid-cols-2 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]' : ''}`}>
           <Button onClick={onIncrement} disabled={saving || finished || caughtUp} className="px-2">
             <Icon name="check" className="size-4" />{saving ? 'Guardando…' : `Vi el ep ${nextNumber}`}
           </Button>
           {episodeUrl && !finished && (
-            <a href={episodeUrl.href} target="_blank" rel="noreferrer" className={`${buttonStyle('primary')} px-2 text-center [overflow-wrap:anywhere]`}>
-              <Icon name="play" className="size-3.5" />Ver en {provider}
+            <a aria-label={`Ver en ${provider}`} href={episodeUrl.href} target="_blank" rel="noreferrer" className={`${buttonStyle('primary')} px-2 text-center [overflow-wrap:anywhere]`}>
+              <Icon name="play" className="size-3.5" /><span>Ver<span className="hidden sm:inline"> en {provider}</span></span>
             </a>
           )}
         </div>

@@ -22,7 +22,7 @@
   --color-surface-3: #252a45;
   --color-line: #262a40;
   --color-text: #eef0ff;
-  --color-muted: #8b90ad;
+  --color-muted: #a7acc7;
   --color-accent: #ff5c8a;
   --color-accent-strong: #d42a63;
   --color-accent-2: #7c5cff;
@@ -46,4 +46,15 @@ body {
 button:not(:disabled), summary { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+.session-screen {
+  min-height: 100dvh;
+  justify-content: center;
+  padding-block: 1.5rem;
+}
+.extension-update + .session-screen {
+  min-height: auto;
+  justify-content: flex-start;
+  padding-top: 1rem;
 }
