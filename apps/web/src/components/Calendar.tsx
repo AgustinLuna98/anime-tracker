@@ -23,6 +23,7 @@ import {
   type CalendarScope,
 } from '../calendar.ts';
 import { plural } from '../format.ts';
+import { animeHref } from '../hashRoute.ts';
 import { providerLink } from '../providerLink.ts';
 import { useSession } from '../session.tsx';
 import { useRateLimitPause } from '../useRateLimitPause.ts';
@@ -367,18 +368,21 @@ function CalendarEpisodeCard({
   const title = displayTitle(item.media);
   const badge = listBadgeFor(item, watchingMap);
   const stream = pickStreamingLink(item.media.externalLinks);
-  const anilistUrl = providerLink(item.media.siteUrl, 'anilist')?.href ?? null;
   const cover = providerLink(item.media.coverImage?.large)?.href ?? null;
 
   return (
     <article className="flex h-full min-w-0 items-stretch gap-3 rounded-xl border border-line bg-surface p-2.5 transition-colors hover:border-surface-3">
-      <div className="relative aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-2">
+      <a
+        href={animeHref(item.media.id)}
+        aria-label={`Ver ficha de ${title}`}
+        className="relative aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-2"
+      >
         {cover ? (
           <img src={cover} alt="" loading="lazy" className="h-full w-full object-cover" />
         ) : (
           <Icon name="watching" className="absolute inset-0 m-auto size-5 text-muted" />
         )}
-      </div>
+      </a>
 
       <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
         <div className="min-w-0">
@@ -387,14 +391,13 @@ function CalendarEpisodeCard({
             <span className="font-semibold text-text tabular-nums">Ep {item.episode}</span>
             <span className="text-muted">· {japanAiringText(item.airingAt, nowMs)}</span>
           </div>
-          <h3 className="mt-1 line-clamp-2 font-display text-[15px] leading-snug font-semibold text-text" title={title}>
-            {anilistUrl ? (
-              <a href={anilistUrl} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-accent">
-                {title}
-              </a>
-            ) : (
-              title
-            )}
+          <h3 className="mt-1 font-display text-[15px] leading-6 font-semibold text-text" title={title}>
+            <a
+              href={animeHref(item.media.id)}
+              className="line-clamp-2 min-h-6 leading-6 transition-colors hover:text-accent"
+            >
+              {title}
+            </a>
           </h3>
         </div>
 

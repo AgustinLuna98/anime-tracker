@@ -283,6 +283,10 @@ describe('Calendar UI', () => {
 
     const watchLink = todaySection?.querySelector('a[href="https://www.crunchyroll.com/series/dandadan"]');
     expect(watchLink?.textContent).toContain('Ver');
+
+    const titleLink = todaySection?.querySelector<HTMLAnchorElement>('h3 a[href="#/anime/101"]');
+    expect(titleLink).not.toBeNull();
+    expect(titleLink?.className).toContain('min-h-6');
   });
 
   it('navega a semana siguiente y anterior y vuelve a la actual con "Hoy"', async () => {

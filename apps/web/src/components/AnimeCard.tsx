@@ -1,6 +1,7 @@
 import { displayTitle, findStreamingEpisode, releasedEpisodes, type MediaListEntry, type ProgressUpdate } from '@anime-tracker/core';
 import { useState } from 'react';
 import { plural, timeUntil } from '../format.ts';
+import { animeHref } from '../hashRoute.ts';
 import { providerLink } from '../providerLink.ts';
 import Badge from './ui/Badge.tsx';
 import Button, { buttonStyle } from './ui/Button.tsx';
@@ -54,7 +55,11 @@ export default function AnimeCard({
 
       <div className="flex flex-1 flex-col gap-3 px-4 pt-3 pb-4">
         <div className={`min-h-12 ${media.coverImage.large ? 'pl-[4.25rem]' : ''}`}>
-          <h3 className="font-display text-lg leading-tight font-semibold" title={title}>{title}</h3>
+          <h3 className="font-display text-lg leading-tight font-semibold" title={title}>
+            <a href={animeHref(media.id)} className="inline-block min-h-6 leading-6 transition-colors hover:text-accent">
+              {title}
+            </a>
+          </h3>
           {nextTitle && !finished && !caughtUp && (
             <p className="mt-1 line-clamp-2 text-sm text-muted" title={nextTitle}>Ep {nextNumber} · {nextTitle}</p>
           )}

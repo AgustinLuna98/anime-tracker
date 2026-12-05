@@ -6,7 +6,7 @@ import {
   type MediaListStatus,
   type RequestOptions,
 } from '@anime-tracker/core';
-import { hasKnownProviderDomains, providerLink } from './providerLink.ts';
+import { ASIA_ONLY_STREAM_NOTE, arPlatformMeta, hasKnownProviderDomains, providerLink } from './providerLink.ts';
 
 export type CalendarScope = 'following' | 'season';
 
@@ -275,23 +275,6 @@ export function listBadgeFor(item: AiringItem, watchingMap?: Map<number, MediaLi
   }
 }
 
-/** Plataformas disponibles en Argentina para no mostrar links bloqueados (p. ej. Hulu o Muse Asia). */
-const AR_STREAMING_ORDER = [
-  'crunchyroll',
-  'netflix',
-  'amazon prime video',
-  'prime video',
-  'disney plus',
-  'disney+',
-  'max',
-  'hbo max',
-  'anime onegai',
-  'pluto tv',
-  'youtube',
-];
-
-const ASIA_ONLY_NOTE = /\b(asia|muse asia|ani-one|bilibili|southeast asia|south asia)\b/i;
-
 export interface StreamingTarget {
   site: string;
   url: string;
@@ -303,12 +286,12 @@ export function pickStreamingLink(links: ExternalLink[] | null | undefined): Str
   for (const link of links) {
     if (link.isDisabled || link.type !== 'STREAMING') continue;
     const siteKey = link.site.trim().toLowerCase();
-    const rank = AR_STREAMING_ORDER.indexOf(siteKey);
-    if (rank < 0 || !hasKnownProviderDomains(siteKey)) continue;
-    if (siteKey === 'youtube' && link.notes && ASIA_ONLY_NOTE.test(link.notes)) continue;
+    const meta = arPlatformMeta(siteKey);
+    if (!meta || !hasKnownProviderDomains(siteKey)) continue;
+    if (meta.id === 'youtube' && link.notes && ASIA_ONLY_STREAM_NOTE.test(link.notes)) continue;
     const safeUrl = providerLink(link.url, siteKey);
     if (!safeUrl) continue;
-    if (!best || rank < best.rank) best = { rank, site: link.site.trim(), url: safeUrl.href };
+    if (!best || meta.rank < best.rank) best = { rank: meta.rank, site: link.site.trim(), url: safeUrl.href };
   }
   return best ? { site: best.site, url: best.url } : null;
 }

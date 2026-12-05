@@ -8,7 +8,11 @@ import { REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import { SEASON_CACHE_PREFIX } from './calendar.ts';
 
 vi.mock('@anime-tracker/core', async (original) => ({
-  ...(await original<typeof core>()), fetchViewer: vi.fn(), abortAniListRequests: vi.fn(),
+  ...(await original<typeof core>()),
+  fetchViewer: vi.fn(),
+  abortAniListRequests: vi.fn(),
+  fetchWatching: vi.fn(),
+  fetchMediaDetail: vi.fn(),
 }));
 
 let host: HTMLDivElement;
@@ -182,4 +186,73 @@ it('borra el caché del calendario ante un 401 y ante un cierre o cambio de cuen
   localStorage.removeItem(REMEMBERED_KEY);
   await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
   expect(localStorage.getItem(`${SEASON_CACHE_PREFIX}7`)).toBeNull();
+});
+
+it('abre la ficha con #/anime/{id} y limpia el hash al cerrarla', async () => {
+  session();
+  vi.mocked(core.fetchViewer).mockResolvedValueOnce({ id: 7, name: 'Agustín', avatar: null });
+  vi.mocked(core.fetchWatching).mockResolvedValueOnce([]);
+  vi.mocked(core.fetchMediaDetail).mockResolvedValueOnce({
+    id: 77,
+    type: 'ANIME',
+    title: { romaji: 'Bocchi the Rock!', english: 'BOCCHI THE ROCK!', native: null, userPreferred: 'BOCCHI THE ROCK!' },
+    format: 'TV',
+    status: 'FINISHED',
+    episodes: 12,
+    season: 'FALL',
+    seasonYear: 2022,
+    coverImage: { extraLarge: null, large: null, color: null },
+    bannerImage: null,
+    averageScore: 88,
+    genres: ['Comedy', 'Music'],
+    isAdult: false,
+    siteUrl: 'https://anilist.co/anime/77',
+    nextAiringEpisode: null,
+    mediaListEntry: null,
+    synopsis: 'Una guitarrista tímida se suma a una banda.',
+    studios: ['CloverWorks'],
+    trailerUrl: null,
+    externalLinks: [],
+    relations: [],
+    recommendations: [],
+  });
+  window.history.replaceState(null, '', '/#/anime/77');
+
+  await render();
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    if (host.textContent?.includes('BOCCHI THE ROCK!')) break;
+  }
+
+  expect(host.querySelector('[role="dialog"]')?.textContent).toContain('BOCCHI THE ROCK!');
+  expect(host.textContent).toContain('CloverWorks');
+
+  const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Cerrar ficha"]')!;
+  await act(async () => closeBtn.click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(window.location.hash).toBe('');
+});
+
+it('limpia el hash #/anime/{id} cuando se cierra sesión desde otra pestaña', async () => {
+  session();
+  vi.mocked(core.fetchViewer).mockResolvedValueOnce({ id: 7, name: 'Agustín', avatar: null });
+  vi.mocked(core.fetchWatching).mockResolvedValueOnce([]);
+  vi.mocked(core.fetchMediaDetail).mockImplementationOnce(() => new Promise(() => {}));
+  window.history.replaceState(null, '', '/#/anime/77');
+
+  await render();
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    if (host.querySelector('[role="dialog"]')) break;
+  }
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(window.location.hash).toBe('#/anime/77');
+
+  localStorage.removeItem(SESSION_ID_KEY);
+  localStorage.removeItem(REMEMBERED_KEY);
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.textContent).toContain('Anime Tracker');
+  expect(window.location.hash).toBe('');
 });
