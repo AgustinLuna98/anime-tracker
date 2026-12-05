@@ -519,10 +519,11 @@ function DetailBody({
                     onClick={onToggleEditing}
                     disabled={editorBusy || actionBusy !== null}
                     aria-expanded={editing}
+                    aria-label="Editar progreso"
                     className="px-2.5"
                   >
                     <Icon name="edit" className="size-4 shrink-0" />
-                    <span className="truncate">Editar progreso</span>
+                    <span>Editar<span className="hidden sm:inline"> progreso</span></span>
                   </Button>
                 </div>
               ) : null}
