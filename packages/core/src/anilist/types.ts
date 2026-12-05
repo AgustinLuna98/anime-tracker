@@ -46,6 +46,8 @@ export interface Media {
   nextAiringEpisode: NextAiringEpisode | null;
   streamingEpisodes?: StreamingEpisode[] | null;
   relations?: { edges: RelationEdge[] } | null;
+  /** Emisiones con su número (solo en fetchMediaWithEpisodes): ubican un episodio por la fecha. */
+  airingSchedule?: { nodes: { episode: number; airingAt: number }[] } | null;
 }
 
 export interface MediaListEntry {

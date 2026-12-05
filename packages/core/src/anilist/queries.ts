@@ -94,6 +94,7 @@ export const MEDIA_EPISODES_QUERY = /* GraphQL */ `
     Media(id: $id, type: ANIME) {
       ...MediaFields
       streamingEpisodes { title thumbnail url site }
+      airingSchedule(perPage: 50) { nodes { episode airingAt } }
       relations { edges { relationType node { id format type } } }
     }
   }

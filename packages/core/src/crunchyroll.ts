@@ -19,6 +19,8 @@ interface CrEpisodeFields {
   episode_number?: number | null;
   sequence_number?: number | null;
   duration_ms?: number | null;
+  /** Fecha de emisión original (ISO), p. ej. "2026-10-03T15:00:00Z". */
+  episode_air_date?: string | null;
 }
 
 export interface CrPanel extends CrEpisodeFields {
@@ -48,6 +50,8 @@ export interface CrunchyrollEpisodeInfo {
   episodeNumber: number | null;
   episodeTitle: string | null;
   durationMs: number | null;
+  /** Fecha de emisión en segundos, si Crunchyroll la manda. */
+  airDate?: number | null;
 }
 
 /** Saca los datos útiles de un "panel" de Crunchyroll (episodio o película). */
@@ -88,7 +92,16 @@ export function crunchyrollEpisodeInfo(panel: CrPanel | null | undefined): Crunc
     episodeNumber,
     episodeTitle: panel.title ?? null,
     durationMs: meta.duration_ms ?? null,
+    airDate: parseAirDate(meta.episode_air_date),
   };
+}
+
+/** Una fecha ISO de Crunchyroll en segundos; null si falta o no es válida. */
+function parseAirDate(value: string | null | undefined): number | null {
+  if (typeof value !== 'string' || value.length > 40) return null;
+  const ms = Date.parse(value);
+  // Crunchyroll usa fechas de relleno muy lejanas (9998) para lo que no tiene fecha.
+  return Number.isFinite(ms) && ms > Date.UTC(1990, 0) && ms < Date.UTC(2100, 0) ? Math.floor(ms / 1000) : null;
 }
 
 /**
