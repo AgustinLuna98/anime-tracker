@@ -7,7 +7,9 @@ export default function RecRow({
   title,
   note,
   loading,
+  loadingText = 'Cargando recomendaciones…',
   empty,
+  emptyText = 'Nada con estos filtros',
   resetKey,
   children,
 }: {
@@ -15,8 +17,10 @@ export default function RecRow({
   note?: ReactNode;
   /** Todavía no llegó: mostrar esqueletos. */
   loading?: boolean;
+  loadingText?: string;
   /** Los filtros la dejaron vacía. */
   empty?: boolean;
+  emptyText?: string;
   /** Los ids de las tarjetas: si aparece una nueva, la fila vuelve al principio. */
   resetKey?: string;
   children?: ReactNode;
@@ -69,14 +73,14 @@ export default function RecRow({
         {note && <p className="text-sm text-muted">{note}</p>}
       </div>
       {loading ? (
-        <div role="status"><p className="mb-3 text-sm text-muted">Cargando recomendaciones…</p>
+        <div role="status"><p className="mb-3 text-sm text-muted">{loadingText}</p>
         <div aria-hidden="true" className="flex gap-3 overflow-hidden">
           {Array.from({ length: 7 }, (_, i) => (
             <div key={i} className="aspect-[2/3] w-44 shrink-0 animate-pulse rounded-xl bg-surface sm:w-48" />
           ))}
         </div></div>
       ) : empty ? (
-        <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted">Nada con estos filtros</p>
+        <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted">{emptyText}</p>
       ) : (
         <div className="relative">
           <div
