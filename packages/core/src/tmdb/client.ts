@@ -65,14 +65,52 @@ export function createTmdbClient(options: TmdbClientOptions = {}): TmdbClient {
   const minInterval = options.minIntervalMs ?? 100;
   const timeoutMs = options.timeoutMs ?? 10_000;
   const now = options.now ?? (() => Date.now());
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const customSleep = options.sleep;
   let queue: Promise<unknown> = Promise.resolve();
   let lastAt = 0;
   let pausedUntil = 0;
 
+  async function waitBeforeRequest(ms: number, signal?: AbortSignal): Promise<void> {
+    if (ms <= 0) return;
+    if (signal?.aborted) throw new TmdbError('Se canceló la consulta a TMDB.', 'aborted');
+    if (customSleep) {
+      if (!signal) {
+        await customSleep(ms);
+        return;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(new TmdbError('Se canceló la consulta a TMDB.', 'aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        customSleep(ms).then(
+          () => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+          },
+          (err) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          },
+        );
+      });
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new TmdbError('Se canceló la consulta a TMDB.', 'aborted'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
   async function run<T>(path: string, params: TmdbParams, token: string, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new TmdbError('Se canceló la consulta a TMDB.', 'aborted');
     const wait = Math.max(lastAt + minInterval, pausedUntil) - now();
-    if (wait > 0) await sleep(wait);
+    if (wait > 0) await waitBeforeRequest(wait, signal);
     if (signal?.aborted) throw new TmdbError('Se canceló la consulta a TMDB.', 'aborted');
     lastAt = now();
 

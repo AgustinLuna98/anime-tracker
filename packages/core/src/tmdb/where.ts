@@ -71,6 +71,11 @@ export async function loadWhereToWatch(input: WhereToWatchInput, deps: { search?
 
   // 1. Emparejamiento.
   let match = getCachedMatch(cache, id, now);
+  // Si quedó guardado como ambiguo de 1 solo candidato (p. ej. de una consulta sin certeza)
+  // y ahora sí tenemos certeza de la raíz, re-evaluamos en vez de bloquear el auto-emparejamiento.
+  if (match?.kind === 'ambiguous' && match.candidates.length === 1 && input.certain) {
+    match = null;
+  }
   try {
     if (!match) {
       const pick = await find(input.anime, token, { certain: input.certain, signal: input.signal, onSearch: () => requests++ });
@@ -81,7 +86,11 @@ export async function loadWhereToWatch(input: WhereToWatchInput, deps: { search?
           : pick.kind === 'ambiguous'
             ? { kind: 'ambiguous', candidates: pick.candidates }
             : { kind: 'none' };
-      cache = setTmdbMatch(cache, id, match, now);
+      // Si `certain` es false, un `ambiguous` puede deberse solo a falta de certeza en la cadena:
+      // no lo persistimos por 14 días bajo el ID de la precuela para no bloquear cuando se abra la T1 real.
+      if (input.certain || match.kind !== 'ambiguous') {
+        cache = setTmdbMatch(cache, id, match, now);
+      }
     } else {
       cache = touchTmdbEntry(cache, id, now);
     }

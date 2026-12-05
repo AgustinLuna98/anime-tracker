@@ -1,5 +1,4 @@
-import type { TmdbCandidate, TmdbMediaType, TmdbProvider, TmdbRegionProviders } from './api.ts';
-import { TMDB_IMAGE_BASE } from './client.ts';
+import { isValidTmdbImageUrl, tmdbLink, type TmdbCandidate, type TmdbMediaType, type TmdbProvider, type TmdbRegionProviders } from './api.ts';
 
 /*
  * Caché de TMDB (§4.4), pensado para localStorage (`anime-tracker.tmdb.v1`), por anime
@@ -42,7 +41,7 @@ const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInte
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const isType = (v: unknown): v is TmdbMediaType => v === 'tv' || v === 'movie';
 const text = (v: unknown, max = 300) => (typeof v === 'string' ? v.slice(0, max) : null);
-const tmdbImage = (v: unknown) => (typeof v === 'string' && v.startsWith(TMDB_IMAGE_BASE) && v.length < 300 ? v : null);
+const tmdbImage = (v: unknown) => (isValidTmdbImageUrl(v) ? v : null);
 
 function readCandidate(v: unknown): TmdbCandidate | null {
   if (!isObj(v) || !isType(v.mediaType) || !isId(v.id)) return null;
@@ -92,7 +91,7 @@ function readProviders(v: unknown): TmdbCacheEntry['providers'] | undefined {
   if (v.data === null) return { data: null, fetchedAt: v.fetchedAt };
   if (!isObj(v.data)) return undefined;
   const d = v.data;
-  const link = typeof d.link === 'string' && d.link.startsWith('https://www.themoviedb.org/') && d.link.length < 500 ? d.link : null;
+  const link = tmdbLink(d.link);
   return {
     fetchedAt: v.fetchedAt,
     data: {

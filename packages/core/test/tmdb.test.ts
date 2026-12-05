@@ -161,6 +161,26 @@ describe('cliente de TMDB', () => {
     expect(await testTmdbToken(TOKEN)).toBe(false);
     expect(urls()[0]!.pathname).toBe('/3/authentication');
   });
+
+  it('aborta inmediatamente una espera por 429 cuando se cancela AbortSignal y no bloquea la cola', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = createTmdbClient({
+        fetch: fetchMock as unknown as typeof fetch,
+        minIntervalMs: 0,
+      });
+      fetchMock.mockResolvedValueOnce(json({}, 429, { 'Retry-After': '60' }));
+      await expect(client.get('/search/tv', {}, TOKEN)).rejects.toMatchObject({ code: 'rate-limit' });
+
+      const controller = new AbortController();
+      const pending = client.get('/search/tv', {}, TOKEN, { signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ code: 'aborted' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('scoreTmdbMatch y pickTmdbMatch', () => {
@@ -353,14 +373,16 @@ describe('mergeWatchSources', () => {
     expect(anilistOnly.notice).toBeNull();
   });
 
-  it('ignora links deshabilitados, no https y repetidos', () => {
+  it('ignora links deshabilitados, no https, con puerto/credenciales, íconos externos y repetidos', () => {
     const s = mergeWatchSources(null, [
       link('Netflix', 'http://www.netflix.com/title/1'),
+      link('Netflix', 'https://user:pass@www.netflix.com/title/1'),
+      link('Netflix', 'https://www.netflix.com:8443/title/1'),
       link('Netflix', 'https://www.netflix.com/title/2', { isDisabled: true }),
-      link('Amazon Prime Video', 'https://www.primevideo.com/detail/x'),
+      link('Amazon Prime Video', 'https://www.primevideo.com/detail/x', { icon: 'https://evil.example/tracker.png' }),
       link('Prime Video', 'https://www.primevideo.com/detail/y'),
     ], false);
-    expect(s.included.map((c) => [c.name, c.url])).toEqual([['Prime Video', 'https://www.primevideo.com/detail/x']]);
+    expect(s.included.map((c) => [c.name, c.url, c.logoUrl])).toEqual([['Prime Video', 'https://www.primevideo.com/detail/x', null]]);
   });
 });
 
@@ -412,6 +434,68 @@ describe('caché de TMDB', () => {
     expect(parsed.get(8)!.providers!.data).toMatchObject({ link: null, flatrate: [{ name: 'N', logoUrl: null }] });
     expect(parseTmdbCache('no es json').size).toBe(0);
     expect(parseTmdbCache(null).size).toBe(0);
+  });
+
+  it('rechaza path traversal y queries en image.tmdb.org y acepta themoviedb.org con o sin www', () => {
+    const raw = JSON.stringify({
+      v: 1,
+      entries: [
+        [
+          10,
+          {
+            match: { kind: 'auto', mediaType: 'tv', tmdbId: 100, name: 'Test', year: 2024 },
+            matchedAt: 1,
+            usedAt: 1,
+            providers: {
+              fetchedAt: 1,
+              data: {
+                link: 'https://themoviedb.org/tv/100/watch?locale=AR',
+                flatrate: [
+                  { id: 1, name: 'A', logoUrl: 'https://image.tmdb.org/t/p/../../evil?x=1', priority: 1 },
+                  { id: 2, name: 'B', logoUrl: 'https://image.tmdb.org/t/p/w92/ok.png?track=1', priority: 2 },
+                  { id: 3, name: 'C', logoUrl: 'https://image.tmdb.org/t/p/w92/ok_logo.png', priority: 3 },
+                ],
+                free: [],
+                ads: [],
+                rent: [],
+                buy: [],
+              },
+            },
+          },
+        ],
+        [
+          11,
+          {
+            match: {
+              kind: 'ambiguous',
+              candidates: [
+                {
+                  mediaType: 'tv',
+                  id: 11,
+                  name: 'C',
+                  originalName: 'C',
+                  originalLanguage: 'ja',
+                  genreIds: [16],
+                  year: 2024,
+                  posterUrl: 'https://image.tmdb.org/t/p/%2e%2e/evil.jpg',
+                },
+              ],
+            },
+            matchedAt: 1,
+            usedAt: 1,
+          },
+        ],
+      ],
+    });
+    const parsed = parseTmdbCache(raw);
+    expect(parsed.get(10)?.providers?.data?.link).toBe('https://themoviedb.org/tv/100/watch?locale=AR');
+    expect(parsed.get(10)?.providers?.data?.flatrate.map((p) => p.logoUrl)).toEqual([
+      null,
+      null,
+      'https://image.tmdb.org/t/p/w92/ok_logo.png',
+    ]);
+    const amb = parsed.get(11)?.match;
+    expect(amb?.kind === 'ambiguous' && amb.candidates[0]?.posterUrl).toBeNull();
   });
 });
 
@@ -471,5 +555,31 @@ describe('loadWhereToWatch (la ficha de punta a punta)', () => {
     const r = await loadWhereToWatch({ ...base, token: TOKEN, cache, now: t0 + 2 * 86_400_000 });
     expect(r.sources.included.map((c) => c.name)).toEqual(['Netflix']);
     expect(r.requests).toBe(1);
+  });
+
+  it('abrir primero T2 (certain: false) no cachea T1 como ambiguous ni bloquea el auto-emparejamiento posterior', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(search(FRIEREN_TV)))
+      .mockResolvedValueOnce(json(search(FRIEREN_TV)))
+      .mockResolvedValueOnce(json(search(FRIEREN_TV)))
+      .mockResolvedValueOnce(json(FRIEREN_PROVIDERS));
+
+    // Primera apertura desde T2 sin certeza (certain: false)
+    const fromT2 = await loadWhereToWatch({ ...base, certain: false, token: TOKEN, cache: new Map() });
+    expect(fromT2.sources.source).toBe('anilist');
+    expect(fromT2.candidates).toHaveLength(1);
+    expect(fromT2.cache.has(FRIEREN.id)).toBe(false);
+
+    // Al abrir T1 directamente (certain: true), auto-empareja sin quedar bloqueado
+    const fromT1 = await loadWhereToWatch({ ...base, certain: true, token: TOKEN, cache: fromT2.cache });
+    expect(fromT1.sources.source).toBe('tmdb');
+    expect(fromT1.match).toMatchObject({ kind: 'auto', tmdbId: 209867 });
+
+    // Incluso si existía un caché viejo con ambiguous de 1 candidato, certain: true lo recalcula
+    const legacyCache = setTmdbMatch(new Map(), FRIEREN.id, { kind: 'ambiguous', candidates: [cand(FRIEREN_TV)] });
+    fetchMock.mockResolvedValueOnce(json(search(FRIEREN_TV))).mockResolvedValueOnce(json(FRIEREN_PROVIDERS));
+    const recovered = await loadWhereToWatch({ ...base, certain: true, token: TOKEN, cache: legacyCache });
+    expect(recovered.sources.source).toBe('tmdb');
+    expect(recovered.match).toMatchObject({ kind: 'auto', tmdbId: 209867 });
   });
 });

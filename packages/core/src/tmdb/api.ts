@@ -51,10 +51,33 @@ interface RawResult {
 }
 
 const IMAGE_PATH = /^\/[A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|svg|webp)$/;
+const TMDB_IMAGE_PATHNAME = /^\/t\/p\/(?:w92|w185|w342)\/[A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|svg|webp)$/;
 
 /** URL de imagen de TMDB solo si el path tiene la forma esperada. */
 export function tmdbImageUrl(path: unknown, size: 'w92' | 'w185' | 'w342'): string | null {
   return typeof path === 'string' && IMAGE_PATH.test(path) ? `${TMDB_IMAGE_BASE}${size}${path}` : null;
+}
+
+/** Valida una URL completa de imagen de TMDB (`https://image.tmdb.org/t/p/<size>/<archivo>`), sin traversal ni query. */
+export function isValidTmdbImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > 300 || /[\s\\]/.test(raw)) return false;
+  // Rechaza segmentos relativos antes de que new URL() los colapse.
+  if (raw.includes('..') || /%2e/i.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'image.tmdb.org' &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      TMDB_IMAGE_PATHNAME.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 300) : '');
@@ -140,11 +163,13 @@ function toProviders(raw: unknown): TmdbProvider[] {
   return out.sort((a, b) => a.priority - b.priority);
 }
 
-function tmdbLink(raw: unknown): string | null {
-  if (typeof raw !== 'string' || raw.length > 500) return null;
+export function tmdbLink(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 500 || /[\s\\]/.test(raw)) return null;
   try {
     const url = new URL(raw);
-    return url.protocol === 'https:' && (url.hostname === 'www.themoviedb.org' || url.hostname === 'themoviedb.org') ? url.toString() : null;
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+    const host = url.hostname.toLowerCase();
+    return host === 'www.themoviedb.org' || host === 'themoviedb.org' ? url.toString() : null;
   } catch {
     return null;
   }

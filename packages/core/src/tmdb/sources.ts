@@ -87,15 +87,17 @@ export const NOT_IN_AR_NOTICE = 'No figura en plataformas de Argentina según Ju
 export const ANILIST_NOTICE = 'Según AniList; puede no estar disponible en Argentina';
 
 function httpsUrl(raw: string | null | undefined): string | null {
-  if (!raw || raw.length > 2000) return null;
+  if (!raw || raw.length > 2000 || /[\s\\]/.test(raw)) return null;
   try {
-    return new URL(raw).protocol === 'https:' ? raw : null;
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return null;
+    return url.toString();
   } catch {
     return null;
   }
 }
 
-/** Links STREAMING de AniList, https y habilitados, uno por plataforma. */
+/** Links STREAMING de AniList, https y habilitados, uno por plataforma (sin íconos externos). */
 function anilistStreaming(links: ExternalLink[]): WatchChip[] {
   const out = new Map<string, WatchChip>();
   for (const l of links) {
@@ -104,7 +106,7 @@ function anilistStreaming(links: ExternalLink[]): WatchChip[] {
     if (!url) continue;
     const key = platformKey(l.site);
     if (!out.has(key)) {
-      out.set(key, { key, name: arPlatform(l.site)?.name ?? l.site, logoUrl: httpsUrl(l.icon), url, confirmedInAccount: false });
+      out.set(key, { key, name: arPlatform(l.site)?.name ?? l.site, logoUrl: null, url, confirmedInAccount: false });
     }
   }
   return [...out.values()];
