@@ -95,8 +95,27 @@ export const LIST_CHIP_TONE: Record<ListStatusChip['tone'], string> = {
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
+/** Valida un hex CSS (#rgb o #rrggbb) y lo normaliza siempre a #rrggbb. */
 export function safeHexColor(color: string | null | undefined): string | null {
-  return color && HEX_COLOR.test(color.trim()) ? color.trim() : null;
+  const trimmed = color?.trim() ?? '';
+  if (!HEX_COLOR.test(trimmed)) return null;
+  if (trimmed.length === 4) {
+    const r = trimmed[1]!;
+    const g = trimmed[2]!;
+    const b = trimmed[3]!;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}
+
+/** Convierte un color hex válido a `rgba(r, g, b, alpha)` (con respaldo si no es válido). */
+export function hexToRgba(color: string | null | undefined, alpha: number, fallback = '#7c5cff'): string {
+  const hex = safeHexColor(color) ?? safeHexColor(fallback) ?? '#7c5cff';
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
 export interface WatchPlatformItem {

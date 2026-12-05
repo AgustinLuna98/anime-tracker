@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildFallbackWatchPlatforms, detailToDubRequest, seasonLabel, streamingPlatformsAr } from '../discover.ts';
+import { buildFallbackWatchPlatforms, detailToDubRequest, hexToRgba, safeHexColor, seasonLabel, streamingPlatformsAr } from '../discover.ts';
 import { animeHref, closeAnime, openAnime, parseAnimeHash } from '../hashRoute.ts';
 import { SessionContext } from '../session.tsx';
 import Discover from './Discover.tsx';
@@ -166,6 +166,17 @@ describe('utilidades de Descubrir, rutas hash y Dónde verlo', () => {
       crunchyrollUrl: 'https://www.crunchyroll.com/series/G55',
       seasonIndex: 2,
     });
+  });
+
+  it('normaliza colores hex cortos de 3 dígitos y aplica respaldo ante valores inválidos', () => {
+    expect(safeHexColor('#f0A')).toBe('#ff00aa');
+    expect(safeHexColor(' #7C5cff ')).toBe('#7c5cff');
+    expect(safeHexColor('#12345')).toBeNull();
+    expect(safeHexColor('red')).toBeNull();
+    expect(safeHexColor(null)).toBeNull();
+
+    expect(hexToRgba('#f0a', 0.22)).toBe('rgba(255, 0, 170, 0.22)');
+    expect(hexToRgba('invalido', 0.22)).toBe('rgba(124, 92, 255, 0.22)');
   });
 });
 
