@@ -264,10 +264,12 @@ async function placeManual(r: Resolved, mapping: Mapping, fetchById: (id: number
     return { kind: 'placed', mapping, episode: n };
   }
   const anchor = await fetchById(mapping.mediaId);
-  if (anchor.episodes === null || n <= anchor.episodes) return { kind: 'placed', mapping, episode: n };
+  // B-SEC-3: con los datos de hoy (AniList pudo fijar el total después de que la elegiste).
+  const current: Mapping = { ...mapping, ...toMapping(anchor) };
+  if (anchor.episodes === null || n <= anchor.episodes) return { kind: 'placed', mapping: current, episode: n };
   const next = await overflowToSequel(anchor, n, fetchById);
-  // Sin secuela emitida queda en la elegida, y registerEpisode pide revisarlo.
-  return next ? { kind: 'placed', mapping: toMapping(next.media), episode: next.episode } : { kind: 'placed', mapping, episode: n };
+  // Sin secuela emitida queda en la elegida con su total, y registerEpisode pide revisarlo sin guardar.
+  return next ? { kind: 'placed', mapping: toMapping(next.media), episode: next.episode } : { kind: 'placed', mapping: current, episode: n };
 }
 
 const CONNECT = 'Abrí tu app de Anime Tracker una vez para conectar la extensión con AniList.';
@@ -400,8 +402,8 @@ async function track(r: Resolved, source: TrackEvent['source'], auth: StoredAuth
     event.episode = placed.episode;
     Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
     const result = await registerEpisode(auth, placed.mapping, placed.episode, finish);
-    // El reintento de una serie "sin encontrar" salió bien: deja de figurar como pendiente de elegir.
-    if (recheck && result.ok) await removeUnmatched(viewerId, r.mappingKey);
+    // Se marcó bien: la serie deja de figurar como pendiente de elegir (B-SEC-4).
+    if (result.ok) await removeUnmatched(viewerId, r.mappingKey);
     return result;
   } catch (err) {
     if (isTransient(err)) throw err instanceof AniListUnavailable ? err : new AniListUnavailable((err as Error).message);
@@ -424,14 +426,19 @@ export async function retryPendingEpisodes(): Promise<void> {
     const now = Date.now();
     if (anilistPauseUntil > now) return;
     for (const item of (await getRetries(viewerId)).filter((x) => x.nextAt <= now)) {
+      // Revisor (B-SEC-1): si la sesión venció (401) o se cerró, los pendientes quedan
+      // intactos para cuando vuelvas a conectar la cuenta, y no se prueba el resto.
+      if (!(await stillActive(auth))) break;
       if (await isDone(viewerId, item.r.doneKey)) {
         await removeRetry(viewerId, item.r.doneKey);
         continue;
       }
       try {
         await track(item.r, item.source, auth);
+        if (!(await stillActive(auth))) break;
         await removeRetry(viewerId, item.r.doneKey);
       } catch (err) {
+        if (!(await stillActive(auth))) break;
         if (!(err instanceof AniListUnavailable)) {
           await removeRetry(viewerId, item.r.doneKey);
           continue;
