@@ -2,20 +2,29 @@ import {
   addToPlanning,
   buildSeasonChain,
   canMarkWatched,
+  chooseTmdbCandidate,
   detailAsChainMedia,
   displayTitle,
   fetchMediaDetail,
   fetchSeasonChain,
+  forgetTmdbMatch,
   genreLabel,
   groupRelations,
+  loadWhereToWatch,
   releasedEpisodes,
   saveEntry,
+  searchTmdb,
+  setTmdbMatch,
+  TmdbError,
+  tmdbMediaType,
+  tmdbRoot,
   watchedUpdate,
   type ListEntryState,
   type MediaDetail,
   type ProgressUpdate,
   type RelationNode,
   type SeasonChain,
+  type TmdbCandidate,
 } from '@anime-tracker/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -37,6 +46,13 @@ import { plural, timeUntil } from '../format.ts';
 import { animeHref } from '../hashRoute.ts';
 import { providerLink } from '../providerLink.ts';
 import { useSession } from '../session.tsx';
+import {
+  filterSafeAnilistLinks,
+  markTmdbTokenInvalid,
+  readTmdbCache,
+  useTmdbConfig,
+  writeTmdbCache,
+} from '../tmdb.ts';
 import { useRateLimitPause } from '../useRateLimitPause.ts';
 import MediaPosterCard from './MediaPosterCard.tsx';
 import ProgressEditor from './ProgressEditor.tsx';
@@ -45,18 +61,21 @@ import Button, { buttonStyle } from './ui/Button.tsx';
 import Icon from './ui/Icon.tsx';
 import Poster from './ui/Poster.tsx';
 import Sheet from './ui/Sheet.tsx';
-import WhereToWatch from './WhereToWatch.tsx';
+import WhereToWatch, { type ManualPickerState, type WhereToWatchProps } from './WhereToWatch.tsx';
 
 export default function AnimeDetailSheet({
   animeId,
   onClose,
+  onOpenSettings,
 }: {
   animeId: number;
   onClose: () => void;
+  onOpenSettings?: () => void;
 }) {
   const { token, viewer } = useSession();
   const { seconds } = useRateLimitPause();
   const extension = useExtension();
+  const tmdb = useTmdbConfig();
   const queryClient = useQueryClient();
   const titleId = useId();
 
@@ -68,13 +87,22 @@ export default function AnimeDetailSheet({
   const [expandedChain, setExpandedChain] = useState<SeasonChain | null>(null);
   const [loadingChain, setLoadingChain] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
+  const [tmdbRevision, setTmdbRevision] = useState(0);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualQuery, setManualQuery] = useState('');
+  const [manualResults, setManualResults] = useState<TmdbCandidate[]>([]);
+  const [manualLoading, setManualLoading] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
   const activeAnimeIdRef = useRef(animeId);
   const chainAbortRef = useRef<AbortController | null>(null);
+  const manualAbortRef = useRef<AbortController | null>(null);
   activeAnimeIdRef.current = animeId;
 
   useEffect(() => {
     chainAbortRef.current?.abort();
     chainAbortRef.current = null;
+    manualAbortRef.current?.abort();
+    manualAbortRef.current = null;
     setEditing(false);
     setEditorBusy(false);
     setActionBusy(null);
@@ -83,9 +111,16 @@ export default function AnimeDetailSheet({
     setExpandedChain(null);
     setLoadingChain(false);
     setChainError(null);
+    setManualOpen(false);
+    setManualQuery('');
+    setManualResults([]);
+    setManualLoading(false);
+    setManualError(null);
     return () => {
       chainAbortRef.current?.abort();
       chainAbortRef.current = null;
+      manualAbortRef.current?.abort();
+      manualAbortRef.current = null;
     };
   }, [animeId]);
 
@@ -121,6 +156,153 @@ export default function AnimeDetailSheet({
     if (!detail) return [];
     return buildFallbackWatchPlatforms(detail.externalLinks, crConfirmQuery.data, displayTitle(detail));
   }, [detail, crConfirmQuery.data]);
+
+  const crConfirmed = Boolean(
+    crConfirmQuery.data && crConfirmQuery.data !== 'unknown' && crConfirmQuery.data.onCrunchyroll,
+  );
+  const crDubNote = useMemo(() => {
+    const cr = crConfirmQuery.data;
+    if (!cr || cr === 'unknown' || !cr.onCrunchyroll) return null;
+    const suffix = cr.level === 'series' ? ' (serie)' : '';
+    if (cr.latam) return `Doblaje latino${suffix}`;
+    if (cr.spain) return `Doblaje España${suffix}`;
+    return null;
+  }, [crConfirmQuery.data]);
+
+  const tmdbRootInfo = useMemo(() => {
+    if (!detail) return null;
+    const hasPrequel = detail.relations.some(
+      (e) => e.relationType === 'PREQUEL' && e.node.type === 'ANIME',
+    );
+    return tmdbRoot(chain, { ...detailAsChainMedia(detail), hasPrequel });
+  }, [detail, chain]);
+
+  const tvSeasons = useMemo(
+    () =>
+      chain
+        ? chain.items.filter((n) => n.format === 'TV' || n.format === 'TV_SHORT' || n.format === 'ONA').length
+        : 1,
+    [chain],
+  );
+
+  const safeAnilistLinks = useMemo(() => filterSafeAnilistLinks(detail?.externalLinks), [detail]);
+  const tmdbSupported = tmdbRootInfo ? tmdbMediaType(tmdbRootInfo.anime.format) !== null : false;
+
+  const whereToWatchQuery = useQuery({
+    queryKey: [
+      'where-to-watch',
+      detail?.id ?? 0,
+      tmdbRootInfo?.anime.id ?? 0,
+      tmdbRootInfo?.certain ?? false,
+      tvSeasons,
+      crConfirmed,
+      tmdb.connected && !tmdb.invalid ? 'on' : 'off',
+      tmdbRevision,
+    ],
+    queryFn: async ({ signal }) => {
+      if (!detail || !tmdbRootInfo || !tmdb.token) return null;
+      const cache = readTmdbCache();
+      const result = await loadWhereToWatch({
+        anime: tmdbRootInfo.anime,
+        certain: tmdbRootInfo.certain,
+        anilistLinks: safeAnilistLinks,
+        crunchyrollConfirmed: crConfirmed,
+        seasons: tvSeasons,
+        token: tmdb.token,
+        cache,
+        signal,
+      });
+      if (!signal.aborted) {
+        writeTmdbCache(result.cache);
+        if (result.tokenInvalid) markTmdbTokenInvalid(true);
+      }
+      return result;
+    },
+    enabled: detail !== null && tmdbRootInfo !== null && tmdb.connected && !tmdb.invalid && tmdbSupported,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+
+  const runManualSearch = async (queryText: string) => {
+    if (!tmdbRootInfo || !tmdb.token) return;
+    const mediaType = tmdbMediaType(tmdbRootInfo.anime.format);
+    const trimmed = queryText.trim();
+    if (!mediaType || trimmed.length < 2) return;
+
+    const targetId = animeId;
+    manualAbortRef.current?.abort();
+    const controller = new AbortController();
+    manualAbortRef.current = controller;
+    setManualLoading(true);
+    setManualError(null);
+    try {
+      const results = await searchTmdb(mediaType, trimmed, null, tmdb.token, { signal: controller.signal });
+      if (controller.signal.aborted || activeAnimeIdRef.current !== targetId) return;
+      setManualResults(results.slice(0, 5));
+    } catch (err) {
+      if (controller.signal.aborted || activeAnimeIdRef.current !== targetId) return;
+      if (err instanceof TmdbError && err.code === 'auth') {
+        markTmdbTokenInvalid(true);
+        setManualOpen(false);
+        return;
+      }
+      setManualError(err instanceof Error ? err.message : 'No se pudo buscar en TMDB.');
+    } finally {
+      if (manualAbortRef.current === controller) manualAbortRef.current = null;
+      if (!controller.signal.aborted && activeAnimeIdRef.current === targetId) {
+        setManualLoading(false);
+      }
+    }
+  };
+
+  const handleSelectCandidate = (candidate: TmdbCandidate) => {
+    if (!tmdbRootInfo) return;
+    const updated = chooseTmdbCandidate(readTmdbCache(), tmdbRootInfo.anime.id, candidate);
+    writeTmdbCache(updated);
+    setManualOpen(false);
+    setManualResults([]);
+    setManualError(null);
+    setTmdbRevision((v) => v + 1);
+  };
+
+  const handleRejectMatch = () => {
+    if (!tmdbRootInfo || !detail) return;
+    const updated = forgetTmdbMatch(readTmdbCache(), tmdbRootInfo.anime.id);
+    writeTmdbCache(updated);
+    const initialQuery = tmdbRootInfo.anime.title.english || tmdbRootInfo.anime.title.romaji || displayTitle(detail);
+    setManualQuery(initialQuery);
+    setManualResults([]);
+    setManualError(null);
+    setManualOpen(true);
+    void runManualSearch(initialQuery);
+  };
+
+  const handleChooseNoneInManual = () => {
+    if (!tmdbRootInfo) return;
+    const updated = setTmdbMatch(readTmdbCache(), tmdbRootInfo.anime.id, { kind: 'none' });
+    writeTmdbCache(updated);
+    setManualOpen(false);
+    setTmdbRevision((v) => v + 1);
+  };
+
+  const handleCancelManual = () => {
+    manualAbortRef.current?.abort();
+    manualAbortRef.current = null;
+    setManualOpen(false);
+    setTmdbRevision((v) => v + 1);
+  };
+
+  const manualPicker: ManualPickerState = {
+    open: manualOpen,
+    query: manualQuery,
+    loading: manualLoading,
+    error: manualError,
+    results: manualResults,
+    onQueryChange: setManualQuery,
+    onSearch: () => void runManualSearch(manualQuery),
+    onChooseNone: handleChooseNoneInManual,
+    onCancel: handleCancelManual,
+  };
 
   const anilistUrl = detail ? providerLink(detail.siteUrl, 'anilist')?.href ?? null : null;
 
@@ -282,8 +464,23 @@ export default function AnimeDetailSheet({
             chainError={chainError}
             onExpandChain={() => void handleExpandChain()}
             relationGroups={relationGroups}
-            watchPlatforms={watchPlatforms}
-            crunchyrollChecking={extension.status === 'ready' && crConfirmQuery.isPending}
+            whereToWatch={{
+              platforms: watchPlatforms,
+              crunchyrollChecking: extension.status === 'ready' && crConfirmQuery.isPending,
+              crunchyrollDubNote: crDubNote,
+              tmdbSources: whereToWatchQuery.data?.sources ?? null,
+              tmdbMatch: whereToWatchQuery.data?.match ?? null,
+              tmdbCandidates: whereToWatchQuery.data?.candidates ?? [],
+              tmdbLoading:
+                tmdb.connected && !tmdb.invalid && tmdbSupported && whereToWatchQuery.isPending,
+              tmdbConnected: tmdb.connected,
+              tmdbInvalid: tmdb.invalid,
+              tmdbSupported,
+              onSelectCandidate: handleSelectCandidate,
+              onRejectMatch: handleRejectMatch,
+              onOpenSettings,
+              manualPicker,
+            }}
             editing={editing}
             editorBusy={editorBusy}
             actionBusy={actionBusy}
@@ -314,8 +511,7 @@ function DetailBody({
   chainError,
   onExpandChain,
   relationGroups,
-  watchPlatforms,
-  crunchyrollChecking,
+  whereToWatch,
   editing,
   editorBusy,
   actionBusy,
@@ -339,8 +535,7 @@ function DetailBody({
   chainError: string | null;
   onExpandChain: () => void;
   relationGroups: ReturnType<typeof groupRelations>;
-  watchPlatforms: ReturnType<typeof buildFallbackWatchPlatforms>;
-  crunchyrollChecking: boolean;
+  whereToWatch: WhereToWatchProps;
   editing: boolean;
   editorBusy: boolean;
   actionBusy: string | null;
@@ -589,7 +784,7 @@ function DetailBody({
         </section>
 
         {/* Dónde verlo */}
-        <WhereToWatch platforms={watchPlatforms} crunchyrollChecking={crunchyrollChecking} />
+        <WhereToWatch key={detail.id} {...whereToWatch} />
 
         {/* Sinopsis (HTML ya saneado por sanitizeSynopsis en core: solo <br>, <i>, <b>) */}
         {detail.synopsis && (
@@ -801,6 +996,7 @@ function DetailSkeleton({ titleId }: { titleId: string }) {
       <h2 id={titleId} className="sr-only">
         Cargando ficha del anime
       </h2>
+      <RateLimitNotice />
       <p className="text-sm text-muted">Cargando ficha del anime…</p>
       <div aria-hidden="true" className="space-y-4">
         <div className="h-36 animate-pulse rounded-2xl bg-surface" />

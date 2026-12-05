@@ -11,6 +11,7 @@ import ExtensionUpdateNotice from './components/ExtensionUpdateNotice.tsx';
 import Header from './components/Header.tsx';
 import Import from './components/Import.tsx';
 import Login from './components/Login.tsx';
+import Settings from './components/Settings.tsx';
 import Watching from './components/Watching.tsx';
 import { closeAnime, useAnimeHashRoute } from './hashRoute.ts';
 import { SessionContext } from './session.tsx';
@@ -124,12 +125,18 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
         {tab === 'discover' && <Discover />}
         {tab === 'list' && <Completed />}
         {tab === 'import' && <Import onDone={() => setTab('watching')} />}
-        {tab === 'settings' && <section className="rounded-2xl border border-line bg-surface p-5">
-          <h2 className="font-display text-lg font-semibold">Cuenta de AniList</h2>
-          <p className="mt-1 text-sm text-muted">Sesión iniciada como {viewer.data.name}.</p>
-        </section>}
+        {tab === 'settings' && <Settings />}
       </main>
-      {animeId !== null && <AnimeDetailSheet animeId={animeId} onClose={closeAnime} />}
+      {animeId !== null && (
+        <AnimeDetailSheet
+          animeId={animeId}
+          onClose={closeAnime}
+          onOpenSettings={() => {
+            closeAnime();
+            setTab('settings');
+          }}
+        />
+      )}
     </SessionContext.Provider>
   );
 }
