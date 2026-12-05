@@ -74,7 +74,7 @@ describe('placeEpisode', () => {
   it('en una temporada posterior cuenta desde el comienzo de la temporada de Crunchyroll', async () => {
     const [s1, s2] = chain({ episodes: 12 }, { episodes: 12 });
     const placed = await placeEpisode(s2!, { title: null, number: 2, absolute: 14, seasonTitle: null }, fetcher([s1!, s2!]));
-    expect(placed).toMatchObject({ media: { id: s2!.id }, episode: 2, via: 'number' });
+    expect(placed).toMatchObject({ media: { id: s2!.id }, episode: 2, via: 'absolute' });
   });
 
   it('usa el nombre de la temporada para elegir entre las vecinas', async () => {
