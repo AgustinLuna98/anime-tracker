@@ -63,7 +63,13 @@ export default function Settings() {
       const ok = await testTmdbToken(candidate);
       if (ok) {
         if (trimmedInput) {
-          saveTmdbToken(trimmedInput);
+          if (!saveTmdbToken(trimmedInput)) {
+            setFeedback({
+              kind: 'error',
+              message: 'El token es válido, pero el navegador no pudo guardarlo. Revisá los permisos de almacenamiento.',
+            });
+            return;
+          }
           setInput('');
           invalidateTmdbQueries();
         } else if (tmdb.invalid) {

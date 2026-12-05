@@ -1,4 +1,5 @@
 import {
+  isValidTmdbImageUrl,
   isValidTmdbToken,
   parseTmdbCache,
   serializeTmdbCache,
@@ -146,7 +147,8 @@ export function writeTmdbCache(cache: TmdbCache): void {
 
 /**
  * Filtra los links STREAMING de AniList antes de pasarlos al core de TMDB:
- * mantiene la validación de dominios oficiales de providerLink.ts y excluye YouTube solo-Asia.
+ * exige siempre un proveedor registrado en PROVIDER_DOMAINS con dominio oficial verificado,
+ * descarta íconos externos y excluye YouTube solo-Asia.
  */
 export function filterSafeAnilistLinks(links: ExternalLink[] | null | undefined): ExternalLink[] {
   if (!links?.length) return [];
@@ -154,22 +156,31 @@ export function filterSafeAnilistLinks(links: ExternalLink[] | null | undefined)
   for (const link of links) {
     if (link.isDisabled || link.type !== 'STREAMING') continue;
     const siteKey = link.site.trim().toLowerCase();
+    if (!hasKnownProviderDomains(siteKey)) continue;
     if (siteKey === 'youtube' && link.notes && ASIA_ONLY_STREAM_NOTE.test(link.notes)) continue;
-    const safeUrl = hasKnownProviderDomains(siteKey) ? providerLink(link.url, siteKey) : providerLink(link.url);
+    const safeUrl = providerLink(link.url, siteKey);
     if (!safeUrl) continue;
-    out.push({ ...link, url: safeUrl.href });
+    out.push({ ...link, url: safeUrl.href, icon: null });
   }
   return out;
 }
 
-/** Valida cualquier URL de chip de "Dónde verlo" (link oficial de plataforma o página de TMDB). */
+/**
+ * Valida la URL de un chip de "Dónde verlo": solo permite páginas de TMDB/JustWatch
+ * o dominios oficiales de proveedores registrados. Nunca acepta URLs arbitrarias.
+ */
 export function safeWatchChipUrl(url: string | null | undefined, platformName: string): string | null {
   if (!url) return null;
   const tmdb = providerLink(url, 'tmdb');
   if (tmdb) return tmdb.href;
+  const justwatch = providerLink(url, 'justwatch');
+  if (justwatch) return justwatch.href;
   const siteKey = platformName.trim().toLowerCase();
-  if (hasKnownProviderDomains(siteKey)) {
-    return providerLink(url, siteKey)?.href ?? null;
-  }
-  return providerLink(url)?.href ?? null;
+  if (!hasKnownProviderDomains(siteKey)) return null;
+  return providerLink(url, siteKey)?.href ?? null;
+}
+
+/** Solo imágenes alojadas en `https://image.tmdb.org/t/p/<size>/<archivo>`, sin traversal ni query. */
+export function safeTmdbImageUrl(url: string | null | undefined): string | null {
+  return isValidTmdbImageUrl(url) ? url : null;
 }

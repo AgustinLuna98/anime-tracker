@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hasKnownProviderDomains } from '../providerLink.ts';
 import { SessionContext } from '../session.tsx';
 import {
   clearTmdbToken,
@@ -10,6 +11,7 @@ import {
   getTmdbToken,
   isTmdbTokenInvalid,
   markTmdbTokenInvalid,
+  safeTmdbImageUrl,
   safeWatchChipUrl,
   saveTmdbToken,
   TMDB_TOKEN_INVALID_KEY,
@@ -82,18 +84,38 @@ describe('utilidades de almacenamiento y seguridad de TMDB', () => {
     expect(localStorage.getItem(core.TMDB_CACHE_KEY)).not.toBeNull();
   });
 
-  it('filtra links de AniList rechazando hosts falsos y YouTube solo-Asia', () => {
+  it('bloquea dominios no registrados (evil.example), alinea PLATAFORMAS_AR y valida imágenes de TMDB', () => {
     const filtered = filterSafeAnilistLinks([
       { site: 'Crunchyroll', url: 'https://evil.example/fake', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+      { site: 'Funimation', url: 'https://evil.example/phish-funi', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: 'https://evil.example/tracker.png' },
+      { site: 'Amazon', url: 'https://evil.example/phish-amazon', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
       { site: 'YouTube', url: 'https://www.youtube.com/watch?v=1', type: 'STREAMING', language: null, notes: 'Muse Asia', isDisabled: false, color: null, icon: null },
-      { site: 'Netflix', url: 'https://www.netflix.com/title/1', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
+      { site: 'Netflix', url: 'https://www.netflix.com/title/1', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: 'https://evil.example/icon.png' },
       { site: 'Hulu', url: 'https://www.hulu.com/series/a', type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
     ]);
-    expect(filtered.map((l) => l.site)).toEqual(['Netflix', 'Hulu']);
-    expect(safeWatchChipUrl('https://www.themoviedb.org/tv/1/watch?locale=AR', 'Netflix')).toBe(
+    expect(filtered.map((l) => [l.site, l.icon])).toEqual([['Netflix', null]]);
+
+    // Todos los aliases de PLATAFORMAS_AR deben estar registrados en PROVIDER_DOMAINS
+    for (const p of core.PLATAFORMAS_AR) {
+      for (const alias of p.aliases) {
+        expect(hasKnownProviderDomains(alias)).toBe(true);
+      }
+    }
+
+    expect(safeWatchChipUrl('https://www.themoviedb.org/tv/1/watch?locale=AR', 'Funimation')).toBe(
       'https://www.themoviedb.org/tv/1/watch?locale=AR',
     );
+    expect(safeWatchChipUrl('https://themoviedb.org/tv/1/watch?locale=AR', 'Funimation')).toBe(
+      'https://themoviedb.org/tv/1/watch?locale=AR',
+    );
+    expect(safeWatchChipUrl('https://evil.example/phish-funi', 'Funimation')).toBeNull();
     expect(safeWatchChipUrl('https://evil.example/fake', 'Netflix')).toBeNull();
+
+    // Restricción estricta de imágenes a https://image.tmdb.org/t/p/<size>/<archivo>
+    expect(safeTmdbImageUrl('https://image.tmdb.org/t/p/w92/ok_logo.png')).toBe('https://image.tmdb.org/t/p/w92/ok_logo.png');
+    expect(safeTmdbImageUrl('https://image.tmdb.org/t/p/../../evil?x=1')).toBeNull();
+    expect(safeTmdbImageUrl('https://evil.example/tracker.png')).toBeNull();
+    expect(safeTmdbImageUrl('https://image.tmdb.org/t/p/w92/ok.png?x=1')).toBeNull();
   });
 });
 
@@ -146,5 +168,23 @@ describe('Settings UI (Conectar TMDB y Acerca de)', () => {
 
     expect(isTmdbTokenInvalid()).toBe(true);
     expect(host.textContent).toContain('Token de TMDB inválido');
+  });
+
+  it('informa error si al probar un token válido el navegador no permite guardarlo en localStorage', async () => {
+    await renderSettings();
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    act(() => setInputValue(input, VALID_TOKEN));
+
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    try {
+      const testBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Probar')!;
+      await act(async () => testBtn.click());
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('no pudo guardarlo');
+      expect(host.textContent).not.toContain('Token de TMDB válido y conectado');
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });
