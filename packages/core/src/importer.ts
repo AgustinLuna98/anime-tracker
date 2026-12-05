@@ -3,6 +3,7 @@ import type { Media, MediaListStatus } from './anilist/types.ts';
 import { AniListError, isAniListAbort } from './anilist/client.ts';
 import { CSV_LIMITS, CsvError } from './csv.ts';
 import { AUTO_SELECT_SCORE, MIN_MATCH_SCORE, rankCandidates } from './matching.ts';
+import { adjacentSeason } from './placement.ts';
 import type { WatchGroup } from './watch.ts';
 
 export interface ImportCandidate {
@@ -13,6 +14,8 @@ export interface ImportCandidate {
   lastWatched: Date | null;
   media: Media | null;
   score: number;
+  /** Qué tan bien coincide el nombre de la serie, antes de bajar el puntaje por la temporada. */
+  titleScore?: number;
   /** false si no encontramos la temporada exacta y usamos la última que existe. */
   seasonExact: boolean;
   alternatives: Media[];
@@ -26,11 +29,11 @@ export interface ImportDeps {
   fetchById(id: number): Promise<Media>;
 }
 
-const SEQUEL_FORMATS = new Set(['TV', 'TV_SHORT', 'ONA']);
-
 /**
  * AniList guarda cada temporada como un anime aparte, unidos por relaciones SEQUEL.
- * Para "Temporada 3" partimos de la primera y seguimos la cadena dos veces.
+ * Para "Temporada 3" partimos de la primera y seguimos la cadena dos veces (un
+ * especial o una película en el medio se saltean). No avanza a una temporada que
+ * todavía no se estrenó.
  */
 export async function findSeason(
   base: Media,
@@ -39,14 +42,10 @@ export async function findSeason(
 ): Promise<{ media: Media; exact: boolean }> {
   let current = base;
   for (let i = 1; i < season; i++) {
-    const edge = current.relations?.edges.find(
-      (e) =>
-        e.relationType === 'SEQUEL' &&
-        e.node.type === 'ANIME' &&
-        SEQUEL_FORMATS.has(e.node.format ?? ''),
-    );
-    if (!edge) return { media: current, exact: false };
-    current = await fetchById(edge.node.id);
+    const next = await adjacentSeason(current, 'SEQUEL', fetchById);
+    // B-SEC-2: una temporada anunciada (NOT_YET_RELEASED) no se elige: queda la anterior, sin certeza.
+    if (!next || next.status === 'NOT_YET_RELEASED') return { media: current, exact: false };
+    current = next;
   }
   return { media: current, exact: true };
 }
@@ -129,6 +128,7 @@ export async function buildImportCandidates(
         ...base,
         media,
         score,
+        titleScore: best?.score ?? 0,
         seasonExact,
         alternatives: ranked.map((r) => r.media).filter((m) => m.id !== media?.id),
         selected: media !== null && score >= AUTO_SELECT_SCORE,

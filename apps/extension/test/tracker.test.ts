@@ -1,6 +1,8 @@
-import type { Media } from '@anime-tracker/core';
+import { AniListError, crunchyrollEpisodeInfo, type Media } from '@anime-tracker/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { ANILIST_CHAINS } from '../../../packages/core/test/fixtures/anilist-chains.ts';
+import { blackClover171, blackCloverRelative1 } from '../../../packages/core/test/fixtures/crunchyroll-black-clover.ts';
 
 const api = vi.hoisted(() => ({
   searchAnime: vi.fn(),
@@ -26,7 +28,7 @@ vi.mock('../lib/crunchyroll-api.ts', () => ({
   clearCrunchyrollAuth: vi.fn(async () => undefined),
 }));
 
-const { handleWatched, pickAnime, dismissUnmatched, searchChoices, resetTrackerForTests } = await import('../lib/tracker.ts');
+const { handleWatched, pickAnime, dismissUnmatched, searchChoices, resetTrackerForTests, retryPendingEpisodes } = await import('../lib/tracker.ts');
 const storage = await import('../lib/storage.ts');
 const { setAuth } = storage;
 /** La cuenta conectada en estos tests. */
@@ -34,6 +36,12 @@ const V = 9;
 const getEvents = () => storage.getEvents(V);
 const getMapping = (key: string) => storage.getMapping(V, key);
 const getUnmatched = () => storage.getUnmatched(V);
+const getRetries = () => storage.getRetries(V);
+/** Corre el reloj (Date.now) hacia adelante. */
+const advance = (ms: number) => {
+  const now = Date.now() + ms;
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+};
 const setMapping = (key: string, m: Parameters<typeof storage.setMapping>[2]) => storage.setMapping(V, key, m);
 
 function media(id: number, romaji: string, episodes: number | null): Media {
@@ -179,11 +187,455 @@ describe('temporadas de Crunchyroll', () => {
     expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 11, progress: 3, status: 'CURRENT' });
   });
 
-  it('si AniList no responde, marca como antes', async () => {
+  it('B-SEC-1 · si AniList no responde y la asociación es automática, no marca: queda pendiente', async () => {
+    api.fetchMediaWithEpisodes.mockRejectedValue(new Error('429'));
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(5, 'Something'));
+    const r = await handleWatched({ source: 'crunchyroll', episodeId: 'G5', fallback: null });
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('queda pendiente');
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getRetries()).toMatchObject([{ r: { doneKey: 'crunchyroll:G5' }, attempts: 0 }]);
+  });
+
+  it('B-SEC-1 · con asociación manual y el número dentro del total, marca como antes', async () => {
+    await setMapping('cr:S1|1', { mediaId: 10, title: 'Shingeki', episodes: 12, siteUrl: null, cover: null, manual: true });
     api.fetchMediaWithEpisodes.mockRejectedValue(new Error('429'));
     api.fetchCrunchyrollEpisode.mockResolvedValue(cr(5, 'Something'));
     await handleWatched({ source: 'crunchyroll', episodeId: 'G5', fallback: null });
     expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 10, progress: 5, status: 'CURRENT' });
+    expect(await getRetries()).toEqual([]);
+  });
+
+  it('B-SEC-1 · con asociación manual, un número mayor al total no se adivina: queda pendiente', async () => {
+    await setMapping('cr:S1|1', { mediaId: 10, title: 'Shingeki', episodes: 12, siteUrl: null, cover: null, manual: true });
+    api.fetchMediaWithEpisodes.mockRejectedValue(new Error('429'));
+    api.fetchCrunchyrollEpisode.mockResolvedValue(cr(14, 'Something'));
+    await handleWatched({ source: 'crunchyroll', episodeId: 'G14', fallback: null });
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getRetries()).toHaveLength(1);
+  });
+});
+
+describe('Black Clover Season 2 (secuela en emisión, reportado en 0.5.1)', () => {
+  const all = Object.values(ANILIST_CHAINS).flat();
+  const byId = async (id: number) => all.find((m) => m.id === id)!;
+  const key = 'cr:GRE50KV36|6';
+  const watch = () => handleWatched({ source: 'crunchyroll', episodeId: 'GE00385472JAJP', fallback: null });
+
+  beforeEach(() => {
+    api.searchAnime.mockResolvedValue([all.find((m) => m.id === 97940), all.find((m) => m.id === 195604)]);
+    api.fetchMedia.mockImplementation(byId);
+    api.fetchMediaWithEpisodes.mockImplementation(byId);
+  });
+
+  it('el E171 de Crunchyroll (su temporada 6, que arranca en 171) marca el ep 1 de la 2nd Season sin preguntar', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    const r = await watch();
+    expect(r).toMatchObject({ ok: true, message: 'Black Clover 2nd Season: ep 1 marcado como visto.' });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+    expect(await getMapping(key)).toMatchObject({ mediaId: 195604 });
+    expect(await getUnmatched()).toEqual([]);
+  });
+
+  it('si Crunchyroll la numera "Season 2" desde 1, también va al ep 1 de la 2nd Season', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackCloverRelative1));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+    await watch();
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+  });
+
+  it('si no es seguro (asociada a la 1.ª, ep 1 sin fecha), pregunta en vez de dar por visto "Asta and Yuno"', async () => {
+    await setMapping(key, { mediaId: 97940, title: 'Black Clover', episodes: 170, siteUrl: null, cover: null });
+    const info = crunchyrollEpisodeInfo(blackCloverRelative1)!;
+    api.fetchCrunchyrollEpisode.mockResolvedValue({ ...info, seasonNumber: 6, seasonTitle: 'Black Clover', airDate: null });
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+    const r = await watch();
+    expect(r).toMatchObject({ ok: false, unmatched: { key, show: 'Black Clover' } });
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(api.fetchListEntry).not.toHaveBeenCalled();
+
+    const picked = await pickAnime(key, {
+      id: 195604,
+      title: 'Black Clover 2nd Season',
+      subtitle: null,
+      format: 'TV',
+      year: 2026,
+      episodes: null,
+      cover: null,
+      siteUrl: null,
+    });
+    expect(picked).toMatchObject({ ok: true });
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+    expect(await getMapping(key)).toMatchObject({ mediaId: 195604, manual: true });
+  });
+
+  it('si la versión anterior la dejó "sin encontrar", se vuelve a buscar una vez y se marca', async () => {
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null });
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    await watch();
+    expect(api.searchAnime).toHaveBeenCalledTimes(1);
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+    expect(await getMapping(key)).toMatchObject({ mediaId: 195604 });
+  });
+
+  it('no vuelve a buscar lo que ya revisó esta versión ni lo que dijiste que no es anime', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null, checked: 2 });
+    expect((await watch()).ok).toBe(false);
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null, dismissed: true });
+    expect(await watch()).toMatchObject({ silent: true });
+    expect(api.searchAnime).not.toHaveBeenCalled();
+    expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+
+  describe('B-SEC-1 · AniList caído con la asociación automática a la primera temporada', () => {
+    const autoFirst = () => setMapping(key, { mediaId: 97940, title: 'Black Clover', episodes: 170, siteUrl: null, cover: null });
+
+    beforeEach(() => {
+      api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+      api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    });
+
+    for (const [label, error] of [
+      ['un 429', new AniListError('AniList está limitando las consultas.', 429, 'rate-limit')],
+      ['un error de red', new AniListError('No se pudo conectar con AniList.', 0, 'network')],
+    ] as const) {
+      it(`con ${label} no marca 97940 ep 1: queda pendiente y al volver AniList marca 195604 ep 1`, async () => {
+        await autoFirst();
+        api.fetchMediaWithEpisodes.mockRejectedValue(error);
+        const r = await watch();
+        expect(r).toMatchObject({ ok: false });
+        expect(r.message).toContain('queda pendiente');
+        expect(api.saveEntry).not.toHaveBeenCalled();
+        expect(await getRetries()).toMatchObject([{ r: { doneKey: 'crunchyroll:GE00385472JAJP', episode: 1 }, attempts: 0 }]);
+
+        // Antes de la espera no se reintenta.
+        await retryPendingEpisodes();
+        expect(api.saveEntry).not.toHaveBeenCalled();
+
+        // AniList volvió.
+        api.fetchMediaWithEpisodes.mockImplementation(byId);
+        advance(3 * 60_000);
+        await retryPendingEpisodes();
+        expect(api.saveEntry).toHaveBeenCalledTimes(1);
+        expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+        expect(await getRetries()).toEqual([]);
+        expect(await watch()).toMatchObject({ message: 'Este episodio ya estaba registrado.' });
+        vi.restoreAllMocks();
+      });
+    }
+
+    it('si AniList sigue caído, reintenta con espera creciente y después de 5 intentos avisa y lo deja', async () => {
+      await autoFirst();
+      api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('AniList tardó demasiado en responder.', 0, 'timeout'));
+      await watch();
+      for (let i = 1; i <= 4; i++) {
+        advance(7 * 3600_000);
+        await retryPendingEpisodes();
+        expect(await getRetries()).toMatchObject([{ attempts: i }]);
+      }
+      advance(7 * 3600_000);
+      await retryPendingEpisodes();
+      expect(await getRetries()).toEqual([]);
+      expect((await getEvents())[0]).toMatchObject({ result: 'needs-review', show: 'Black Clover' });
+      expect((await getEvents())[0]!.message).toContain('5 intentos');
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('con la asociación manual a la secuela y el total desconocido, también espera', async () => {
+      await setMapping(key, { mediaId: 195604, title: 'Black Clover 2nd Season', episodes: null, siteUrl: null, cover: null, manual: true });
+      api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('AniList está limitando las consultas.', 429, 'rate-limit'));
+      await watch();
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await getRetries()).toHaveLength(1);
+    });
+  });
+
+  it('una asociación elegida a mano se respeta aunque la temporada no sea segura', async () => {
+    await setMapping(key, { mediaId: 97940, title: 'Black Clover', episodes: 170, siteUrl: null, cover: null, manual: true });
+    const info = crunchyrollEpisodeInfo(blackCloverRelative1)!;
+    api.fetchCrunchyrollEpisode.mockResolvedValue({ ...info, seasonNumber: 6, seasonTitle: 'Black Clover', airDate: null });
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+    await watch();
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 97940, progress: 1, status: 'CURRENT' });
+  });
+});
+
+describe('revisión fix secuelas: los 6 ensayos del Revisor', () => {
+  const crEp = (o: { series: string; seasonNumber: number; n: number; title: string; seasonTitle?: string | null }) => ({
+    episodeId: `X${o.seasonNumber}-${o.n}`,
+    kind: 'episode',
+    seriesId: o.series.toUpperCase().replace(/\W/g, ''),
+    seriesTitle: o.series,
+    seasonId: `SEASON-${o.seasonNumber}`,
+    seasonNumber: o.seasonNumber,
+    seasonTitle: o.seasonTitle ?? null,
+    episodeNumber: o.n,
+    episodeTitle: o.title,
+    durationMs: null,
+    airDate: null,
+  });
+  const watchCr = (info: ReturnType<typeof crEp>) => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(info);
+    return handleWatched({ source: 'crunchyroll', episodeId: info.episodeId, fallback: null });
+  };
+  const withRelations = (m: Media, sequel: number | null, prequel: number | null): Media => ({
+    ...m,
+    relations: {
+      edges: [
+        ...(sequel ? [{ relationType: 'SEQUEL', node: { id: sequel, format: 'TV', type: 'ANIME' } }] : []),
+        ...(prequel ? [{ relationType: 'PREQUEL', node: { id: prequel, format: 'TV', type: 'ANIME' } }] : []),
+      ],
+    },
+  });
+
+  beforeEach(() => {
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+  });
+
+  it('1 · una sola temporada en AniList y Crunchyroll en "Season 2 ep 1": no marca la T1, pregunta', async () => {
+    const t1: Media = { ...media(1001, 'Lonely Show', 12), streamingEpisodes: [] };
+    api.searchAnime.mockResolvedValue([t1]);
+    api.fetchMedia.mockResolvedValue(t1);
+    api.fetchMediaWithEpisodes.mockResolvedValue(t1);
+    const r = await watchCr(crEp({ series: 'Lonely Show', seasonNumber: 2, n: 1, title: 'A New Start' }));
+    expect(r).toMatchObject({ ok: false, unmatched: { show: 'Lonely Show' } });
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getMapping('cr:LONELYSHOW|2')).toMatchObject({ mediaId: 1001, tentative: true });
+  });
+
+  it('2 · Black Clover "Season 3 ep 1" (temporada 7, inexistente en AniList): no marca la 2nd Season, pregunta', async () => {
+    const all = Object.values(ANILIST_CHAINS).flat();
+    const byId = async (id: number) => all.find((m) => m.id === id)!;
+    api.searchAnime.mockResolvedValue([all.find((m) => m.id === 97940)]);
+    api.fetchMedia.mockImplementation(byId);
+    api.fetchMediaWithEpisodes.mockImplementation(byId);
+    const r = await watchCr(crEp({ series: 'Black Clover', seasonNumber: 7, n: 1, title: 'A Brand New Arc', seasonTitle: 'Black Clover Season 3' }));
+    expect(r).toMatchObject({ ok: false, unmatched: { show: 'Black Clover' } });
+    expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+
+  it('3 · asociación tentativa con AniList caído (429): no marca la T1, queda pendiente', async () => {
+    const t1: Media = { ...media(3001, 'Short Show', 12), streamingEpisodes: [] };
+    api.searchAnime.mockResolvedValue([t1]);
+    api.fetchMedia.mockResolvedValue(t1);
+    api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('AniList está limitando las consultas.', 429, 'rate-limit'));
+    const r = await watchCr(crEp({ series: 'Short Show', seasonNumber: 2, n: 1, title: 'Next' }));
+    expect(r.message).toContain('queda pendiente');
+    expect(api.saveEntry).not.toHaveBeenCalled();
+    expect(await getRetries()).toHaveLength(1);
+  });
+
+  it('4 · la asociación manual manda aunque el nombre de la temporada sea el de la T1', async () => {
+    const s1: Media = withRelations({ ...media(4001, 'Manual Test', 12), streamingEpisodes: [] }, 4002, null);
+    const s2: Media = withRelations({ ...media(4002, 'Manual Test Season 2', 12), streamingEpisodes: [] }, null, 4001);
+    api.fetchMediaWithEpisodes.mockImplementation(async (id: number) => (id === 4001 ? s1 : s2));
+    await setMapping('cr:MANUALTEST|2', { mediaId: 4002, title: 'Manual Test Season 2', episodes: 12, siteUrl: null, cover: null, manual: true });
+    await watchCr(crEp({ series: 'Manual Test', seasonNumber: 2, n: 2, title: 'The Second Battle', seasonTitle: 'Manual Test' }));
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 4002, progress: 2, status: 'CURRENT' });
+  });
+
+  it('4b · con asociación manual, un número que pasa el total va a la secuela inmediata ya emitida', async () => {
+    const s1: Media = withRelations({ ...media(4101, 'Overflow Show', 12), streamingEpisodes: [] }, 4102, null);
+    const s2: Media = withRelations({ ...media(4102, 'Overflow Show Season 2', 12), streamingEpisodes: [] }, null, 4101);
+    api.fetchMediaWithEpisodes.mockImplementation(async (id: number) => (id === 4101 ? s1 : s2));
+    await setMapping('cr:OVERFLOWSHOW|1', { mediaId: 4101, title: 'Overflow Show', episodes: 12, siteUrl: null, cover: null, manual: true });
+    await watchCr(crEp({ series: 'Overflow Show', seasonNumber: 1, n: 14, title: 'Fourteen' }));
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 4102, progress: 2, status: 'CURRENT' });
+  });
+
+  it('5 y 6 · S1 (12) → S2 anunciada: ni el corrido 13 ni el número 13 marcan la S2', async () => {
+    const s1: Media = withRelations({ ...media(2001, 'Waiting Show', 12), streamingEpisodes: [] }, 2002, null);
+    const s2: Media = withRelations(
+      { ...media(2002, 'Waiting Show Season 2', null), status: 'NOT_YET_RELEASED', streamingEpisodes: [] },
+      null,
+      2001,
+    );
+    api.searchAnime.mockResolvedValue([s1]);
+    api.fetchMedia.mockImplementation(async (id: number) => (id === 2001 ? s1 : s2));
+    api.fetchMediaWithEpisodes.mockImplementation(async (id: number) => (id === 2001 ? s1 : s2));
+
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(13);
+    const absolute = await watchCr(crEp({ series: 'Waiting Show', seasonNumber: 2, n: 13, title: 'Recap' }));
+    expect(absolute.ok).toBe(false);
+
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(1);
+    const byNumber = await watchCr(crEp({ series: 'Waiting Show', seasonNumber: 1, n: 13, title: 'Recap' }));
+    expect(byNumber).toMatchObject({ ok: false });
+    expect(byNumber.message).toContain('tiene 12 episodios');
+    expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+
+  it('menor · cuando el reintento de una serie "sin encontrar" sale bien, deja de figurar en el popup', async () => {
+    const all = Object.values(ANILIST_CHAINS).flat();
+    const byId = async (id: number) => all.find((m) => m.id === id)!;
+    api.searchAnime.mockResolvedValue([all.find((m) => m.id === 97940)]);
+    api.fetchMedia.mockImplementation(byId);
+    api.fetchMediaWithEpisodes.mockImplementation(byId);
+    const key = 'cr:GRE50KV36|6';
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null });
+    await storage.putUnmatched(V, { key, source: 'crunchyroll', show: 'Black Clover', season: 6, maxEpisode: 1, doneKeys: ['crunchyroll:old'], at: 1 });
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    expect(await handleWatched({ source: 'crunchyroll', episodeId: 'GE00385472JAJP', fallback: null })).toMatchObject({ ok: true });
+    expect(await getUnmatched()).toEqual([]);
+  });
+
+  describe('reprueba QA (B-SEC-2, B-SEC-3, B-SEC-4)', () => {
+    const pair = (id: number, name: string, s2: Partial<Media>) => {
+      const s1: Media = withRelations({ ...media(id, name, 12), streamingEpisodes: [] }, id + 1, null);
+      const second: Media = withRelations({ ...media(id + 1, `${name} Season 2`, null), streamingEpisodes: [], ...s2 }, null, id);
+      const byId = async (x: number) => (x === id ? s1 : second);
+      api.searchAnime.mockResolvedValue([s1]);
+      api.fetchMedia.mockImplementation(byId);
+      api.fetchMediaWithEpisodes.mockImplementation(byId);
+      return { s1, s2: second };
+    };
+
+    it('B-SEC-2 A · "Season 2 ep 1" con la S2 anunciada: no marca la S2, pregunta', async () => {
+      pair(6001, 'Announced Show', { status: 'NOT_YET_RELEASED' });
+      const r = await watchCr(crEp({ series: 'Announced Show', seasonNumber: 2, n: 1, title: 'Prologue' }));
+      expect(r).toMatchObject({ ok: false, unmatched: { show: 'Announced Show' } });
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await getMapping('cr:ANNOUNCEDSHOW|2')).toMatchObject({ mediaId: 6001, tentative: true });
+    });
+
+    it('B-SEC-2 B · asociada a la S1 con un seasonTitle igual al de la S2 anunciada: marca la S1, no salta', async () => {
+      pair(6101, 'Title Show', { status: 'NOT_YET_RELEASED' });
+      await setMapping('cr:TITLESHOW|1', { mediaId: 6101, title: 'Title Show', episodes: 12, siteUrl: null, cover: null });
+      await watchCr(crEp({ series: 'Title Show', seasonNumber: 1, n: 1, title: 'Prologue', seasonTitle: 'Title Show Season 2' }));
+      expect(api.saveEntry).toHaveBeenCalledTimes(1);
+      expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 6101, progress: 1, status: 'CURRENT' });
+    });
+
+    it('B-SEC-2 C · S2 en emisión con el ep 11 dentro de 5 días: no marca el 11 (el 10 sí)', async () => {
+      const airingAt = Math.floor(Date.now() / 1000) + 5 * 86_400;
+      pair(6201, 'Airing Show', { status: 'RELEASING', nextAiringEpisode: { episode: 11, airingAt, timeUntilAiring: 5 * 86_400 } });
+      const r = await watchCr(crEp({ series: 'Airing Show', seasonNumber: 2, n: 11, title: 'Eleven' }));
+      expect(r).toMatchObject({ ok: false });
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      await watchCr(crEp({ series: 'Airing Show', seasonNumber: 2, n: 10, title: 'Ten' }));
+      expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 6202, progress: 10, status: 'CURRENT' });
+    });
+
+    it('B-SEC-3 · manual guardada sin total; AniList ya fijó 12 y sin secuela: el 14 pide revisión sin guardar', async () => {
+      const m: Media = { ...media(6301, 'Grown Show', 12), streamingEpisodes: [] };
+      api.fetchMediaWithEpisodes.mockResolvedValue(m);
+      await setMapping('cr:GROWNSHOW|1', { mediaId: 6301, title: 'Grown Show', episodes: null, siteUrl: null, cover: null, manual: true });
+      const r = await watchCr(crEp({ series: 'Grown Show', seasonNumber: 1, n: 14, title: 'Fourteen' }));
+      expect(r).toMatchObject({ ok: false });
+      expect(r.message).toContain('tiene 12 episodios');
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      // Dentro del total sigue marcando, y el 12 la completa.
+      await watchCr(crEp({ series: 'Grown Show', seasonNumber: 1, n: 12, title: 'Twelve' }));
+      expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 6301, progress: 12, status: 'COMPLETED' });
+    });
+
+    it('B-SEC-4 A · recheck que encuentra la serie pero AniList da 429 al ubicar: al marcarse en el reintento deja el popup', async () => {
+      const all = Object.values(ANILIST_CHAINS).flat();
+      const byId = async (id: number) => all.find((m) => m.id === id)!;
+      api.searchAnime.mockResolvedValue([all.find((m) => m.id === 97940)]);
+      api.fetchMedia.mockImplementation(byId);
+      api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('AniList está limitando las consultas.', 429, 'rate-limit'));
+      const key = 'cr:GRE50KV36|6';
+      await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null });
+      await storage.putUnmatched(V, { key, source: 'crunchyroll', show: 'Black Clover', season: 6, maxEpisode: 1, doneKeys: ['crunchyroll:old'], at: 1 });
+      api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+      api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+      expect((await handleWatched({ source: 'crunchyroll', episodeId: 'GE00385472JAJP', fallback: null })).message).toContain('queda pendiente');
+      expect(await getUnmatched()).toHaveLength(1);
+
+      api.fetchMediaWithEpisodes.mockImplementation(byId);
+      advance(3 * 60_000);
+      await retryPendingEpisodes();
+      expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+      expect(await getUnmatched()).toEqual([]);
+      vi.restoreAllMocks();
+    });
+
+    it('B-SEC-4 B · tentativa: un episodio sin evidencia queda en el popup y el siguiente con evidencia lo saca', async () => {
+      const all = Object.values(ANILIST_CHAINS).flat();
+      const byId = async (id: number) => all.find((m) => m.id === id)!;
+      api.searchAnime.mockResolvedValue([all.find((m) => m.id === 97940)]);
+      api.fetchMedia.mockImplementation(byId);
+      api.fetchMediaWithEpisodes.mockImplementation(byId);
+      const first = await watchCr(crEp({ series: 'Black Clover', seasonNumber: 6, n: 1, title: 'An Invented Title' }));
+      expect(first).toMatchObject({ ok: false, unmatched: { show: 'Black Clover' } });
+      expect(await getUnmatched()).toHaveLength(1);
+
+      api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+      expect(await watchCr(crEp({ series: 'Black Clover', seasonNumber: 6, n: 172, title: 'Another Invented Title' }))).toMatchObject({ ok: true });
+      expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 2, status: 'CURRENT' });
+      expect(await getUnmatched()).toEqual([]);
+    });
+  });
+
+  describe('Revisor · B-SEC-1: los pendientes no se pierden si la sesión vence o se cierra durante el reintento', () => {
+    const show: Media = { ...media(7001, 'Pending Show', 12), streamingEpisodes: [] };
+    const pendingTwo = async () => {
+      await setMapping('cr:PENDINGSHOW|1', { mediaId: 7001, title: 'Pending Show', episodes: 12, siteUrl: null, cover: null });
+      api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('AniList está limitando las consultas.', 429, 'rate-limit'));
+      await watchCr(crEp({ series: 'Pending Show', seasonNumber: 1, n: 3, title: 'Three' }));
+      await watchCr(crEp({ series: 'Pending Show', seasonNumber: 1, n: 4, title: 'Four' }));
+      expect(await getRetries()).toHaveLength(2);
+      api.fetchMediaWithEpisodes.mockClear();
+      advance(3 * 60_000);
+    };
+    const reconnectAndRetry = async () => {
+      await setAuth({ token: 't2', expiresAt: Date.now() + 1e9, viewer: { id: 9, name: 'Agus', avatar: null }, sessionId: 'sess_test_2' });
+      api.fetchMediaWithEpisodes.mockResolvedValue(show);
+      await retryPendingEpisodes();
+      expect(api.saveEntry).toHaveBeenCalledTimes(2);
+      expect(api.saveEntry).toHaveBeenCalledWith('t2', { mediaId: 7001, progress: 3, status: 'CURRENT' });
+      expect(api.saveEntry).toHaveBeenCalledWith('t2', { mediaId: 7001, progress: 4, status: 'CURRENT' });
+      expect(await getRetries()).toEqual([]);
+    };
+
+    it('401: no guarda, no prueba el resto con el token rechazado y los conserva; al reconectar se marcan', async () => {
+      await pendingTwo();
+      api.fetchMediaWithEpisodes.mockRejectedValue(new AniListError('Unauthorized', 401, 'auth'));
+      await retryPendingEpisodes();
+      expect(api.fetchMediaWithEpisodes).toHaveBeenCalledTimes(1);
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await storage.getAuth()).toBeNull();
+      expect((await getRetries()).map((x) => x.r.episode)).toEqual([3, 4]);
+      await reconnectAndRetry();
+      vi.restoreAllMocks();
+    });
+
+    it('cerrar sesión en la web mientras se reintenta: los conserva y se marcan con un login nuevo', async () => {
+      await pendingTwo();
+      const { endSession } = await import('../lib/session.ts');
+      api.fetchMediaWithEpisodes.mockImplementation(async () => {
+        await endSession('app-logout', { sessionId: 'sess_test_1' });
+        throw new AniListError('Se canceló la consulta.', 0, 'aborted');
+      });
+      await retryPendingEpisodes();
+      expect(api.fetchMediaWithEpisodes).toHaveBeenCalledTimes(1);
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await storage.getAuth()).toBeNull();
+      expect(await getRetries()).toHaveLength(2);
+      await reconnectAndRetry();
+      vi.restoreAllMocks();
+    });
+
+    it('desconectar mientras se reintenta: los conserva y se marcan al reconectar', async () => {
+      await pendingTwo();
+      api.fetchMediaWithEpisodes.mockImplementation(async () => {
+        await setAuth(undefined);
+        throw new AniListError('Se canceló la consulta.', 0, 'aborted');
+      });
+      await retryPendingEpisodes();
+      expect(api.fetchMediaWithEpisodes).toHaveBeenCalledTimes(1);
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await getRetries()).toHaveLength(2);
+      await reconnectAndRetry();
+      vi.restoreAllMocks();
+    });
   });
 });
 
