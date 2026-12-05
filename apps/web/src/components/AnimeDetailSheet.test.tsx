@@ -422,4 +422,62 @@ describe('AnimeDetailSheet', () => {
     const heroFallback = host.querySelector<HTMLElement>('[data-hero-fallback]')!;
     expect(heroFallback.getAttribute('style')).toContain('rgba(124, 92, 255, 0.22)');
   });
+
+  it('muestra RateLimitNotice durante la carga de la ficha ante una pausa 429', async () => {
+    vi.useFakeTimers();
+    try {
+      const listeners: ((pause: core.RateLimitPause | null) => void)[] = [];
+      vi.spyOn(core, 'onRateLimitPause').mockImplementation((listener) => {
+        listeners.push(listener);
+        return () => {};
+      });
+      vi.mocked(core.fetchMediaDetail).mockImplementationOnce(() => new Promise(() => {}));
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+              <AnimeDetailSheet animeId={100} onClose={vi.fn()} />
+            </SessionContext.Provider>
+          </QueryClientProvider>,
+        );
+      });
+
+      const pause: core.RateLimitPause = { reason: 'rate-limit', until: Date.now() + 45_000 };
+      act(() => {
+        for (const fn of listeners) fn(pause);
+      });
+      expect(host.textContent).toContain('Cargando ficha del anime');
+      expect(host.textContent).toContain('AniList pidió una pausa por exceso de consultas');
+      expect(host.textContent).toContain('45 s');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Escape con ProgressEditor abierto cierra solo el editor y mantiene la ficha abierta', async () => {
+    vi.mocked(core.fetchMediaDetail).mockResolvedValueOnce(
+      makeDetail({ mediaListEntry: { status: 'CURRENT', progress: 5 } }),
+    );
+    const { onClose } = await renderSheet(100);
+
+    const editBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Editar progreso"]')!;
+    await act(async () => editBtn.click());
+    const input = host.querySelector<HTMLInputElement>('form input[type="number"]')!;
+    expect(input).not.toBeNull();
+
+    // Presionar Escape desde adentro del editor: cierra solo el editor, no la ficha
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(host.querySelector('form input[type="number"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Un segundo Escape con el editor ya cerrado sí cierra la ficha
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

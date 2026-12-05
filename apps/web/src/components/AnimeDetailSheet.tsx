@@ -801,6 +801,7 @@ function DetailSkeleton({ titleId }: { titleId: string }) {
       <h2 id={titleId} className="sr-only">
         Cargando ficha del anime
       </h2>
+      <RateLimitNotice />
       <p className="text-sm text-muted">Cargando ficha del anime…</p>
       <div aria-hidden="true" className="space-y-4">
         <div className="h-36 animate-pulse rounded-2xl bg-surface" />

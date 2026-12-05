@@ -61,7 +61,13 @@ export default function ProgressEditor({
     <form
       noValidate
       onSubmit={submit}
-      onKeyDown={(e) => e.key === 'Escape' && !saving && onClose()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!saving) onClose();
+        }
+      }}
       className={`space-y-2 rounded-xl bg-surface-2 ${compact ? 'p-2 text-xs' : 'p-3 text-sm'}`}
     >
       <div className="flex flex-wrap items-center gap-2">
