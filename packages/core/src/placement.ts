@@ -29,6 +29,8 @@ const SAME_SERIES_SCORE = 0.6;
 const AIR_DATE_SLACK_S = 36 * 3600;
 /** Por debajo de esto, dos nombres de capítulo son de episodios distintos. */
 const DIFFERENT_NAME_SCORE = 0.5;
+/** Crunchyroll a veces publica un rato antes de la hora de AniList. */
+const EARLY_RELEASE_S = 6 * 3600;
 const EPISODE_PREFIX = /^\s*(?:episode|episodio|ep\.?|e)\s*\d+(?:\.\d+)?\s*(?:[-–—:.|]\s*)?/i;
 
 export interface EpisodeHint {
@@ -47,6 +49,16 @@ export interface EpisodeHint {
   seriesTitle?: string | null;
   /** Fecha de emisión del episodio según Crunchyroll, en segundos. */
   airDate?: number | null;
+}
+
+export interface PlaceOptions {
+  /**
+   * Asociación tentativa (la serie coincide pero no la temporada): solo vale una
+   * confirmación positiva (nombre, numeración corrida o fecha), nunca el número solo.
+   */
+  requireEvidence?: boolean;
+  /** Ahora, en ms (para saber qué episodios ya se emitieron). */
+  now?: number;
 }
 
 export interface Placement {
@@ -217,22 +229,56 @@ function episodeLists(list: Media[], rootIndex: number | null): (NamedEpisode[] 
 
 type Found = { index: number; episode: number };
 
+/**
+ * Ese episodio de esa entrada ya salió: no es una temporada anunciada (NOT_YET_RELEASED)
+ * ni un episodio que según AniList todavía no se emitió.
+ */
+export function hasAired(media: Media, episode: number, nowMs: number = Date.now()): boolean {
+  if (media.status === 'NOT_YET_RELEASED') return false;
+  const now = Math.floor(nowMs / 1000);
+  const node = media.airingSchedule?.nodes.find((n) => n.episode === episode);
+  if (node && node.airingAt > now + EARLY_RELEASE_S) return false;
+  const next = media.nextAiringEpisode;
+  if (next && (episode > next.episode || (episode === next.episode && next.airingAt > now + EARLY_RELEASE_S))) return false;
+  return true;
+}
+
 /** Con la numeración corrida (171), la entrada en la que cae contando desde la primera temporada. */
-function byAbsolute(chain: Chain, absolute: number): Found | null {
+function byAbsolute(chain: Chain, absolute: number, now: number): Found | null {
   if (chain.rootIndex === null || !Number.isInteger(absolute) || absolute < 1) return null;
   let total = 0;
   for (let i = chain.rootIndex; i < chain.list.length; i++) {
     const m = chain.list[i]!;
     const episode = absolute - total;
+    if (m.status === 'NOT_YET_RELEASED') return null;
     if (m.episodes === null) {
       // Solo la última temporada conocida (o la que sigue en emisión antes de una anunciada) puede no tener total.
       const rest = chain.list.slice(i + 1);
-      return rest.every((r) => r.status === 'NOT_YET_RELEASED') ? { index: i, episode } : null;
+      if (!rest.every((r) => r.status === 'NOT_YET_RELEASED')) return null;
+      return hasAired(m, episode, now) ? { index: i, episode } : null;
     }
-    if (episode <= m.episodes) return { index: i, episode };
+    if (episode <= m.episodes) return hasAired(m, episode, now) ? { index: i, episode } : null;
     total += m.episodes;
   }
   return null;
+}
+
+/**
+ * Si el número pasa el total de la entrada, el que corresponde en la secuela inmediata
+ * (solo una, ya emitida). Para respetar una asociación elegida a mano: Crunchyroll
+ * sigue la temporada 1 con el 13 cuando AniList lo tiene en la 2.
+ */
+export async function overflowToSequel(
+  media: Media,
+  episode: number,
+  fetchById: (id: number) => Promise<Media>,
+  now: number = Date.now(),
+): Promise<Placement | null> {
+  if (media.episodes === null || episode <= media.episodes) return null;
+  const next = await adjacentSeason(media, 'SEQUEL', fetchById);
+  const rest = episode - media.episodes;
+  if (!next || (next.episodes !== null && rest > next.episodes) || !hasAired(next, rest, now)) return null;
+  return { media: next, episode: rest, via: 'overflow' };
 }
 
 /** La única emisión de la cadena que coincide con la fecha de Crunchyroll. */
@@ -289,14 +335,16 @@ export async function placeEpisode(
   anchor: Media,
   hint: EpisodeHint,
   fetchById: (id: number) => Promise<Media>,
+  options: PlaceOptions = {},
 ): Promise<Placement | null> {
   const name = episodeName(hint.title);
   const number = hint.number !== null && hint.number >= 1 ? hint.number : null;
   const absolute = hint.absolute ?? null;
   const airDate = hint.airDate ?? null;
+  const now = options.now ?? Date.now();
 
   // Sin nombre ni otras pistas, si el número entra en la temporada asociada no hace falta consultar nada.
-  if (!name && absolute === null && airDate === null) {
+  if (!name && absolute === null && airDate === null && !options.requireEvidence) {
     if (number === null) return null;
     if (anchor.episodes === null || number <= anchor.episodes) return { media: anchor, episode: number, via: 'number' };
   }
@@ -313,10 +361,12 @@ export async function placeEpisode(
     }
   }
 
-  // 2. Por la numeración corrida de la serie (Black Clover 171 → Season 2 ep 1).
+  // 2. Por la numeración corrida de la serie (Black Clover 171 → Season 2 ep 1). Si se
+  // sabe dónde empieza y no cae en un episodio ya emitido, no se adivina con el número.
   if (absolute !== null) {
-    const at = byAbsolute(chain, absolute);
+    const at = byAbsolute(chain, absolute, now);
     if (at && !contradicts(chain, at, name)) return result(at, 'absolute');
+    if (chain.rootIndex !== null) return null;
   }
 
   if (number === null) return null;
@@ -326,6 +376,9 @@ export async function placeEpisode(
     const at = byAirDate(chain, airDate);
     if (at && at.episode === number && !contradicts(chain, at, name)) return result(at, 'airdate');
   }
+
+  // Una asociación tentativa no se marca solo por el número.
+  if (options.requireEvidence) return null;
 
   // 4. Por número. El nombre de la temporada ayuda a elegir de cuál partir.
   let index = chain.anchorIndex;
@@ -340,6 +393,8 @@ export async function placeEpisode(
   while (index + 1 < chain.list.length) {
     const total = chain.list[index]!.episodes;
     if (total === null || episode <= total) break;
+    // No se pasa a una secuela anunciada ni a un episodio que todavía no salió.
+    if (!hasAired(chain.list[index + 1]!, episode - total, now)) break;
     episode -= total;
     index++;
     moved = true;

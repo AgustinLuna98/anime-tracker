@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { episodeName, findEpisodeByTitle, placeEpisode, type Media } from '../src/index.ts';
+import { episodeName, findEpisodeByTitle, hasAired, overflowToSequel, placeEpisode, type Media } from '../src/index.ts';
 import { makeMedia, type MediaOverrides } from './fixtures.ts';
 
 const eps = (...titles: string[]) => titles.map((title) => ({ title, thumbnail: null, url: null, site: 'Crunchyroll' }));
@@ -105,5 +105,48 @@ describe('placeEpisode', () => {
   it('devuelve null sin nombre ni número', async () => {
     const [s1] = chain({ episodes: 12 });
     expect(await placeEpisode(s1!, { title: null, number: null, seasonTitle: null }, fetcher([s1!]))).toBeNull();
+  });
+});
+
+describe('revisión fix secuelas: sin falsos positivos', () => {
+  it('ensayo 5 · la numeración corrida no cae en una secuela anunciada (NOT_YET_RELEASED)', async () => {
+    const [s1, s2] = chain({ episodes: 12 }, { episodes: null, status: 'NOT_YET_RELEASED' });
+    const list = [s1!, s2!];
+    expect(await placeEpisode(s1!, { title: 'New Thing', number: 1, absolute: 13, seasonTitle: null }, fetcher(list))).toBeNull();
+    expect(await placeEpisode(s1!, { title: 'New Thing', number: 13, absolute: 13, seasonTitle: null }, fetcher(list))).toBeNull();
+  });
+
+  it('ensayo 6 · el número no pasa a una secuela anunciada: queda en el total (y la extensión pide revisarlo)', async () => {
+    const [s1, s2] = chain({ episodes: 12 }, { episodes: null, status: 'NOT_YET_RELEASED' });
+    const placed = await placeEpisode(s1!, { title: 'New Thing', number: 13, seasonTitle: null }, fetcher([s1!, s2!]));
+    expect(placed).toMatchObject({ media: { id: s1!.id }, episode: 13, via: 'number' });
+  });
+
+  it('no ubica episodios que AniList todavía no emitió', async () => {
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const next = { episode: 11, airingAt: Math.floor(Date.parse('2026-12-12T14:00:00Z') / 1000), timeUntilAiring: 0 };
+    const [s1, s2] = chain({ episodes: 12 }, { episodes: null, status: 'RELEASING', nextAiringEpisode: next });
+    const hint = { title: 'Future', number: 3, absolute: 23, seasonTitle: null };
+    expect(await placeEpisode(s1!, hint, fetcher([s1!, s2!]), { now })).toBeNull();
+    expect(await placeEpisode(s1!, { ...hint, absolute: 22 }, fetcher([s1!, s2!]), { now })).toMatchObject({ media: { id: s2!.id }, episode: 10 });
+    expect(hasAired(s2!, 11, now)).toBe(false);
+    expect(hasAired(s2!, 11, Date.parse('2026-12-12T15:00:00Z'))).toBe(true);
+  });
+
+  it('una asociación tentativa no se marca solo por el número (ensayos 1 y 2)', async () => {
+    const [only] = chain({ episodes: 12 });
+    const hint = { title: 'Some Episode', number: 1, seasonTitle: 'Show Season 2' };
+    expect(await placeEpisode(only!, hint, fetcher([only!]), { requireEvidence: true })).toBeNull();
+    // Sin la marca de tentativa sigue funcionando como antes.
+    expect(await placeEpisode(only!, hint, fetcher([only!]))).toMatchObject({ media: { id: only!.id }, episode: 1 });
+  });
+
+  it('overflowToSequel: solo la secuela inmediata, ya emitida y dentro de su total', async () => {
+    const [s1, s2, s3] = chain({ episodes: 12 }, { episodes: 12 }, { episodes: null, status: 'NOT_YET_RELEASED' });
+    const list = [s1!, s2!, s3!];
+    expect(await overflowToSequel(s1!, 14, fetcher(list))).toMatchObject({ media: { id: s2!.id }, episode: 2, via: 'overflow' });
+    expect(await overflowToSequel(s1!, 30, fetcher(list))).toBeNull();
+    expect(await overflowToSequel(s2!, 13, fetcher(list))).toBeNull();
+    expect(await overflowToSequel(s1!, 5, fetcher(list))).toBeNull();
   });
 });
