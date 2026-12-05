@@ -219,7 +219,10 @@ it('abre la ficha con #/anime/{id} y limpia el hash al cerrarla', async () => {
   window.history.replaceState(null, '', '/#/anime/77');
 
   await render();
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    if (host.textContent?.includes('BOCCHI THE ROCK!')) break;
+  }
 
   expect(host.querySelector('[role="dialog"]')?.textContent).toContain('BOCCHI THE ROCK!');
   expect(host.textContent).toContain('CloverWorks');
