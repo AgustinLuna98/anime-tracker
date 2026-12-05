@@ -673,4 +673,168 @@ describe('AnimeDetailSheet', () => {
     expect(watch.textContent).toContain('Token de TMDB inválido');
     expect(watch.querySelector('a[href="https://www.crunchyroll.com/series/frieren"]')).not.toBeNull();
   });
+
+  it('no renderiza links ni imágenes de hosts arbitrarios (evil.example / traversal) y usa singular con 1 candidato', async () => {
+    saveTmdbToken('eyJhbGciOiJIUzI1NiJ9.tmdb_token_de_prueba_1234567890');
+    vi.mocked(core.loadWhereToWatch).mockResolvedValueOnce({
+      sources: {
+        source: 'tmdb',
+        included: [
+          {
+            key: 'x:funimation',
+            name: 'Funimation',
+            logoUrl: 'https://evil.example/tracker.png',
+            url: 'https://evil.example/phish-funi',
+            confirmedInAccount: false,
+          },
+        ],
+        free: [],
+        rentOrBuy: [],
+        otherRegions: [],
+        notice: null,
+        attribution: { ...core.JUSTWATCH_ATTRIBUTION },
+        wholeSeries: false,
+      },
+      cache: new Map(),
+      match: { kind: 'auto', mediaType: 'tv', tmdbId: 1, name: 'Test', year: 2024 },
+      candidates: [],
+      tokenInvalid: false,
+      requests: 1,
+    });
+
+    await renderSheet(100);
+    const watch = host.querySelector('section[aria-label="Dónde verlo"]')!;
+    expect(watch.textContent).toContain('Funimation');
+    expect(watch.querySelector('a[href*="evil.example"]')).toBeNull();
+    expect(watch.querySelector('img[src*="evil.example"]')).toBeNull();
+
+    // Con 1 solo candidato ambiguo: texto singular y póster con traversal descartado
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(core.loadWhereToWatch).mockResolvedValueOnce({
+      sources: {
+        source: 'anilist',
+        included: [],
+        free: [],
+        rentOrBuy: [],
+        otherRegions: [],
+        notice: core.ANILIST_NOTICE,
+        attribution: { ...core.ANILIST_ATTRIBUTION },
+        wholeSeries: false,
+      },
+      cache: new Map(),
+      match: {
+        kind: 'ambiguous',
+        candidates: [
+          {
+            mediaType: 'tv',
+            id: 42,
+            name: 'Candidato Único',
+            originalName: 'Candidato Único',
+            originalLanguage: 'ja',
+            genreIds: [16],
+            year: 2024,
+            posterUrl: 'https://image.tmdb.org/t/p/../../evil?x=1',
+          },
+        ],
+      },
+      candidates: [
+        {
+          mediaType: 'tv',
+          id: 42,
+          name: 'Candidato Único',
+          originalName: 'Candidato Único',
+          originalLanguage: 'ja',
+          genreIds: [16],
+          year: 2024,
+          posterUrl: 'https://image.tmdb.org/t/p/../../evil?x=1',
+        },
+      ],
+      tokenInvalid: false,
+      requests: 1,
+    });
+
+    await renderSheet(100);
+    const watchSingle = host.querySelector('section[aria-label="Dónde verlo"]')!;
+    expect(watchSingle.textContent).toContain('Hay un resultado parecido en TMDB.');
+    expect(watchSingle.textContent).not.toContain('Hay varios resultados');
+    const toggle = [...watchSingle.querySelectorAll('button')].find((b) => b.textContent?.trim() === '¿Es este?')!;
+    await act(async () => toggle.click());
+    expect(watchSingle.textContent).toContain('Candidato Único');
+    expect(watchSingle.querySelector('img[src*="evil"]')).toBeNull();
+  });
+
+  it('reintenta TMDB al reabrir la ficha tras un error temporal o 429 sin quedar cacheado 5 minutos', async () => {
+    saveTmdbToken('eyJhbGciOiJIUzI1NiJ9.tmdb_token_de_prueba_1234567890');
+    vi.mocked(core.loadWhereToWatch)
+      .mockResolvedValueOnce({
+        sources: {
+          source: 'anilist',
+          included: [],
+          free: [],
+          rentOrBuy: [],
+          otherRegions: [],
+          notice: core.ANILIST_NOTICE,
+          attribution: { ...core.ANILIST_ATTRIBUTION },
+          wholeSeries: false,
+        },
+        cache: new Map(),
+        match: null,
+        candidates: [],
+        tokenInvalid: false,
+        requests: 1,
+      })
+      .mockResolvedValueOnce({
+        sources: {
+          source: 'tmdb',
+          included: [
+            {
+              key: 'netflix',
+              name: 'Netflix',
+              logoUrl: null,
+              url: 'https://www.themoviedb.org/tv/209867/watch?locale=AR',
+              confirmedInAccount: false,
+            },
+          ],
+          free: [],
+          rentOrBuy: [],
+          otherRegions: [],
+          notice: null,
+          attribution: { ...core.JUSTWATCH_ATTRIBUTION },
+          wholeSeries: false,
+        },
+        cache: new Map(),
+        match: { kind: 'auto', mediaType: 'tv', tmdbId: 209867, name: 'Frieren', year: 2023 },
+        candidates: [],
+        tokenInvalid: false,
+        requests: 2,
+      });
+
+    const { client } = await renderSheet(100);
+    expect(host.querySelector('section[aria-label="Dónde verlo"]')?.getAttribute('data-watch-source')).toBe('anilist-fallback');
+
+    // Simular cierre y reapertura de la misma ficha con el MISMO QueryClient
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+            <div />
+          </SessionContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+            <AnimeDetailSheet animeId={100} onClose={vi.fn()} />
+          </SessionContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+
+    expect(core.loadWhereToWatch).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('section[aria-label="Dónde verlo"]')?.getAttribute('data-watch-source')).toBe('tmdb');
+  });
 });

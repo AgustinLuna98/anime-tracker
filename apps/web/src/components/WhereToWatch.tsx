@@ -2,7 +2,7 @@ import type { TmdbCandidate, TmdbMatchRecord, WatchChip, WatchSources } from '@a
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { WatchPlatformItem } from '../discover.ts';
 import { providerLink } from '../providerLink.ts';
-import { safeWatchChipUrl } from '../tmdb.ts';
+import { safeTmdbImageUrl, safeWatchChipUrl } from '../tmdb.ts';
 import Button from './ui/Button.tsx';
 import Icon from './ui/Icon.tsx';
 
@@ -162,14 +162,22 @@ export default function WhereToWatch({
           {tmdbCandidates.length > 0 && onSelectCandidate && (
             <div className="space-y-2 rounded-xl border border-line bg-bg/70 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted">Hay varios resultados parecidos en TMDB.</p>
+                <p className="text-xs text-muted">
+                  {tmdbCandidates.length === 1
+                    ? 'Hay un resultado parecido en TMDB.'
+                    : 'Hay varios resultados parecidos en TMDB.'}
+                </p>
                 <button
                   type="button"
                   aria-expanded={showCandidates}
                   onClick={() => setShowCandidates((v) => !v)}
                   className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs font-semibold text-accent hover:bg-surface-2 sm:min-h-8"
                 >
-                  {showCandidates ? 'Ocultar opciones' : '¿Es alguno de estos?'}
+                  {showCandidates
+                    ? 'Ocultar opciones'
+                    : tmdbCandidates.length === 1
+                      ? '¿Es este?'
+                      : '¿Es alguno de estos?'}
                 </button>
               </div>
               {showCandidates && (
@@ -347,7 +355,7 @@ function ChipList({ chips, crunchyrollDubNote }: { chips: WatchChip[]; crunchyro
     <ul className="flex flex-wrap gap-2">
       {chips.map((chip) => {
         const safeUrl = safeWatchChipUrl(chip.url, chip.name);
-        const safeLogo = chip.logoUrl ? providerLink(chip.logoUrl)?.href ?? null : null;
+        const safeLogo = safeTmdbImageUrl(chip.logoUrl);
         const dubNote = chip.confirmedInAccount && chip.key === 'crunchyroll' ? crunchyrollDubNote : null;
         const content = (
           <>
@@ -404,7 +412,7 @@ function CandidateList({
   return (
     <ul className="space-y-2">
       {candidates.map((candidate) => {
-        const poster = candidate.posterUrl ? providerLink(candidate.posterUrl)?.href ?? null : null;
+        const poster = safeTmdbImageUrl(candidate.posterUrl);
         const altName =
           candidate.originalName && candidate.originalName !== candidate.name ? candidate.originalName : null;
 

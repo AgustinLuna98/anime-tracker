@@ -219,7 +219,7 @@ export default function AnimeDetailSheet({
       return result;
     },
     enabled: detail !== null && tmdbRootInfo !== null && tmdb.connected && !tmdb.invalid && tmdbSupported,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
     refetchOnWindowFocus: false,
   });
 
