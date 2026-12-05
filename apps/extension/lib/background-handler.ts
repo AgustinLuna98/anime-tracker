@@ -30,7 +30,7 @@ import {
   setAuth,
   withLock,
 } from './storage.ts';
-import { dismissUnmatched, handleWatched, pickAnime, searchChoices } from './tracker.ts';
+import { dismissUnmatched, handleWatched, pickAnime, retryPendingEpisodes, searchChoices } from './tracker.ts';
 
 /*
  * Revisión M2: el proceso de fondo identifica a cada remitente con lo que informa
@@ -302,6 +302,8 @@ async function handle(message: BackgroundMessage, from: SenderKind): Promise<unk
       await endSession('app-logout', { sessionId: message.sessionId });
       return { ok: true };
     case 'get-status':
+      // B-SEC-1: abrir el popup reintenta lo que quedó pendiente por AniList (sin esperar).
+      void retryPendingEpisodes().catch(() => undefined);
       return status();
     case 'disconnect':
       await endSession('disconnect');
@@ -321,8 +323,12 @@ async function handle(message: BackgroundMessage, from: SenderKind): Promise<unk
         const result: DubInfoResponse = { ok: false, error: (err as Error).message };
         return result;
       }
-    case 'episode-watched':
-      return handleWatched(message.payload);
+    case 'episode-watched': {
+      const result = await handleWatched(message.payload);
+      // Si este anduvo, AniList volvió: se reintentan los pendientes (sin demorar la respuesta).
+      if (result.ok) void retryPendingEpisodes().catch(() => undefined);
+      return result;
+    }
     case 'search-anime':
       try {
         const result: SearchResult = { ok: true, results: await searchChoices(message.query) };

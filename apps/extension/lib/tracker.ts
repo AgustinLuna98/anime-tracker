@@ -1,8 +1,10 @@
 import {
   AUTO_SELECT_SCORE,
+  AniListError,
   buildImportCandidates,
   displayTitle,
   isAniListAbort,
+  onRateLimitPause,
   fetchListEntry,
   fetchMedia,
   fetchMediaWithEpisodes,
@@ -20,14 +22,18 @@ import {
   addEvent,
   getAuth,
   getMapping,
+  getRetries,
   getUnmatchedByKey,
   isDone,
   markDone,
+  putRetry,
   putUnmatched,
+  removeRetry,
   removeUnmatched,
   setMapping,
   withLock,
   type Mapping,
+  type PendingRetry,
   type StoredAuth,
 } from './storage.ts';
 
@@ -51,6 +57,25 @@ const SEASON_MATCHER = 2;
 /** Una sesión que se cerró en el medio: se corta sin avisar ni registrar. */
 class SessionChanged extends Error {}
 
+/**
+ * B-SEC-1: AniList no respondió (429, red, servidor) y sin esos datos no es seguro
+ * marcar. El episodio queda pendiente y se reintenta más tarde.
+ */
+class AniListUnavailable extends Error {}
+
+/** Reintentos de un episodio pendiente: espera antes de cada uno; después del último, se avisa y se deja. */
+const PENDING_STEPS_MS = [2 * 60_000, 10 * 60_000, 30 * 60_000, 2 * 3600_000, 6 * 3600_000];
+
+/** Hasta cuándo AniList pidió una pausa (429): antes no se reintenta. */
+let anilistPauseUntil = 0;
+onRateLimitPause((pause) => {
+  anilistPauseUntil = pause?.until ?? 0;
+});
+
+const TRANSIENT_CODES = new Set(['rate-limit', 'network', 'timeout', 'server']);
+const isTransient = (err: unknown) =>
+  err instanceof AniListUnavailable || (err instanceof AniListError && TRANSIENT_CODES.has(err.code));
+
 /** Búsquedas que fallaron por un problema temporal: no reintentar antes de `at`. */
 const searchRetry = new Map<string, { at: number; failures: number }>();
 const RETRY_STEPS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
@@ -59,6 +84,7 @@ const RETRY_STEPS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 export function resetTrackerForTests(): void {
   searchRetry.clear();
   episodeCache.clear();
+  anilistPauseUntil = 0;
 }
 
 interface Resolved {
@@ -216,9 +242,13 @@ async function place(r: Resolved, mapping: Mapping, token: string): Promise<Plac
     const hasNumber = r.hint.number !== null && r.hint.number >= 1;
     if (!hasNumber || mapping.manual) return { kind: 'placed', mapping, episode: r.episode };
     return { kind: 'unsure' };
-  } catch {
-    // AniList no respondió: seguimos con lo que sabemos.
-    return { kind: 'placed', mapping, episode: r.episode };
+  } catch (err) {
+    if (isAniListAbort(err) || (err instanceof AniListError && err.code === 'auth')) throw err;
+    // B-SEC-1: sin la cadena de AniList no se sabe en qué temporada va. Solo una asociación
+    // que elegiste vos, con un número dentro de su total conocido, se marca igual.
+    const fits = r.episode !== null && r.episode >= 1 && mapping.episodes !== null && r.episode <= mapping.episodes;
+    if (mapping.manual && fits) return { kind: 'placed', mapping, episode: r.episode };
+    throw new AniListUnavailable((err as Error)?.message || 'AniList no respondió.');
   }
 }
 
@@ -285,7 +315,36 @@ async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise
   if (!r) return { ok: false, message: 'No pude leer qué episodio estás viendo.' };
   if (await isDone(viewerId, r.doneKey)) return { ok: true, message: 'Este episodio ya estaba registrado.' };
 
-  const event: TrackEvent = { at: Date.now(), source: payload.source, show: r.show, episode: r.episode, result: 'error', message: '' };
+  try {
+    return await track(r, payload.source, auth);
+  } catch (err) {
+    if (!(err instanceof AniListUnavailable)) throw err;
+    const prev = (await getRetries(viewerId)).find((x) => x.r.doneKey === r.doneKey);
+    await putRetry(viewerId, {
+      r,
+      source: payload.source,
+      attempts: prev?.attempts ?? 0,
+      nextAt: nextRetryAt(prev?.attempts ?? 0),
+      at: Date.now(),
+    });
+    const message = `AniList no responde ahora: "${r.show}" ep ${r.episode ?? '?'} queda pendiente y lo reintento más tarde.`;
+    await addEvent(viewerId, { at: Date.now(), source: payload.source, show: r.show, episode: r.episode, result: 'error', message });
+    return { ok: false, message };
+  }
+}
+
+function nextRetryAt(attempts: number): number {
+  const wait = PENDING_STEPS_MS[Math.min(attempts, PENDING_STEPS_MS.length - 1)]!;
+  return Math.max(Date.now() + wait, anilistPauseUntil);
+}
+
+/**
+ * Busca la serie, ubica el episodio y lo marca. Si AniList no responde, lanza
+ * AniListUnavailable sin registrar nada (quien llama lo deja pendiente).
+ */
+async function track(r: Resolved, source: TrackEvent['source'], auth: StoredAuth): Promise<TrackResult> {
+  const viewerId = auth.viewer.id;
+  const event: TrackEvent = { at: Date.now(), source, show: r.show, episode: r.episode, result: 'error', message: '' };
   const finish: Finish = async (result, message, ok) => {
     await addEvent(viewerId, { ...event, result, message });
     if (ok) await markDone(viewerId, r.doneKey);
@@ -303,18 +362,18 @@ async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise
     if (known?.mediaId === NOT_ANIME && !recheck) {
       if (known.dismissed) return { ok: false, message: '', silent: true };
       // Ya te avisamos: solo anotamos hasta dónde viste. Si lo marcó una versión anterior sin preguntarte, te avisamos una vez.
-      return (await trackUnmatched(viewerId, r, payload.source)) ? { ok: false, message: '', silent: true } : notFound();
+      return (await trackUnmatched(viewerId, r, source)) ? { ok: false, message: '', silent: true } : notFound();
     }
     const found = await findMapping(r, auth, recheck);
-    if (found.kind === 'retry-later') return finish('error', found.message, false);
+    if (found.kind === 'retry-later') throw new AniListUnavailable(found.message);
     if (found.kind === 'not-found') {
-      await trackUnmatched(viewerId, r, payload.source);
+      await trackUnmatched(viewerId, r, source);
       return notFound();
     }
     const placed = await place(r, found.mapping, auth.token);
     if (placed.kind === 'unsure') {
       // Una sola vez por serie: después solo se anota hasta dónde viste, para elegir a mano.
-      if (await trackUnmatched(viewerId, r, payload.source)) return { ok: false, message: '', silent: true };
+      if (await trackUnmatched(viewerId, r, source)) return { ok: false, message: '', silent: true };
       return {
         ...(await finish('needs-review', `No sé con seguridad en qué temporada de AniList va "${r.show}" ep ${r.episode}. Elegí cuál es.`, false)),
         unmatched: { key: r.mappingKey, show: r.show },
@@ -324,8 +383,60 @@ async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise
     Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
     return await registerEpisode(auth, placed.mapping, placed.episode, finish);
   } catch (err) {
+    if (isTransient(err)) throw err instanceof AniListUnavailable ? err : new AniListUnavailable((err as Error).message);
     return failure(err, auth, finish);
   }
+}
+
+/**
+ * Reintenta los episodios que quedaron pendientes porque AniList no respondió. Se llama
+ * al abrir el popup, al arrancar el proceso de fondo y después de cada episodio visto.
+ * Respeta la espera de cada uno y la pausa que pidió AniList; si sigue sin responder,
+ * corta y espera más. Después del último reintento se deja un aviso para revisarlo.
+ */
+export async function retryPendingEpisodes(): Promise<void> {
+  const auth = await getAuth();
+  if (!auth) return;
+  const viewerId = auth.viewer.id;
+  await withLock(`viewer:${viewerId}`, async () => {
+    if (!(await stillActive(auth))) return;
+    const now = Date.now();
+    if (anilistPauseUntil > now) return;
+    for (const item of (await getRetries(viewerId)).filter((x) => x.nextAt <= now)) {
+      if (await isDone(viewerId, item.r.doneKey)) {
+        await removeRetry(viewerId, item.r.doneKey);
+        continue;
+      }
+      try {
+        await track(item.r, item.source, auth);
+        await removeRetry(viewerId, item.r.doneKey);
+      } catch (err) {
+        if (!(err instanceof AniListUnavailable)) {
+          await removeRetry(viewerId, item.r.doneKey);
+          continue;
+        }
+        await giveUpOrWait(viewerId, item);
+        break; // AniList sigue sin responder: el resto espera su turno.
+      }
+    }
+  });
+}
+
+async function giveUpOrWait(viewerId: number, item: PendingRetry): Promise<void> {
+  const attempts = item.attempts + 1;
+  if (attempts < PENDING_STEPS_MS.length) {
+    await putRetry(viewerId, { ...item, attempts, nextAt: nextRetryAt(attempts) });
+    return;
+  }
+  await removeRetry(viewerId, item.r.doneKey);
+  await addEvent(viewerId, {
+    at: Date.now(),
+    source: item.source,
+    show: item.r.show,
+    episode: item.r.episode,
+    result: 'needs-review',
+    message: `No pude registrar "${item.r.show}" ep ${item.r.episode ?? '?'}: AniList no respondió en ${plural(attempts, 'intento')}. Revisalo en la app.`,
+  });
 }
 
 /** Elegiste a mano a qué anime corresponde: se marca lo que viste y queda asociado para los próximos episodios. */

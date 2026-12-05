@@ -1,3 +1,4 @@
+import type { EpisodeHint } from '@anime-tracker/core';
 import type { TrackEvent } from './messages.ts';
 
 /*
@@ -43,6 +44,27 @@ export interface Unmatched {
   maxEpisode: number | null;
   /** Los episodios que quedan registrados al elegir (fuente:id). */
   doneKeys: string[];
+  at: number;
+}
+
+/**
+ * Un episodio que no se pudo registrar porque AniList no respondió (429, red...):
+ * se guarda lo ya leído de Crunchyroll/Netflix para reintentar sin volver a pedirlo.
+ */
+export interface PendingRetry {
+  r: {
+    doneKey: string;
+    mappingKey: string;
+    show: string;
+    season: number | null;
+    episode: number | null;
+    hint: EpisodeHint | null;
+  };
+  source: 'crunchyroll' | 'netflix';
+  /** Reintentos que ya fallaron. */
+  attempts: number;
+  /** No antes de este momento (ms). */
+  nextAt: number;
   at: number;
 }
 
@@ -195,6 +217,8 @@ interface ViewerShape {
   unmatched: Record<string, Unmatched>;
   /** Episodios ya registrados (fuente:id), para no guardar dos veces. */
   done: string[];
+  /** Episodios para reintentar cuando AniList vuelva, por doneKey. */
+  retries: Record<string, PendingRetry>;
 }
 
 const keyOf = (viewerId: number, field: keyof ViewerShape) => `u${viewerId}:${field}`;
@@ -266,5 +290,26 @@ export function removeUnmatched(viewerId: number, key: string): Promise<void> {
   });
 }
 
+export async function getRetries(viewerId: number): Promise<PendingRetry[]> {
+  return Object.values((await read(viewerId, 'retries')) ?? {}).sort((a, b) => a.nextAt - b.nextAt);
+}
+
+export function putRetry(viewerId: number, item: PendingRetry): Promise<void> {
+  return update(viewerId, 'retries', (all) => {
+    const next = { ...(all ?? {}), [item.r.doneKey]: item };
+    // Los 50 más recientes alcanzan.
+    const kept = Object.values(next).sort((a, b) => b.at - a.at).slice(0, 50);
+    return Object.fromEntries(kept.map((x) => [x.r.doneKey, x]));
+  });
+}
+
+export function removeRetry(viewerId: number, doneKey: string): Promise<void> {
+  return update(viewerId, 'retries', (all) => {
+    const next = { ...(all ?? {}) };
+    delete next[doneKey];
+    return next;
+  });
+}
+
 export const clearMappings = (viewerId: number) =>
-  browser.storage.local.remove([keyOf(viewerId, 'mappings'), keyOf(viewerId, 'unmatched')]);
+  browser.storage.local.remove([keyOf(viewerId, 'mappings'), keyOf(viewerId, 'unmatched'), keyOf(viewerId, 'retries')]);
