@@ -28,8 +28,10 @@ export interface Mapping {
   cover: string | null;
   /** Solo en "no es anime": lo dijiste vos (si no, es que no lo encontramos y se puede elegir a mano). */
   dismissed?: boolean;
-  /** La elegiste vos: se usa aunque la temporada no sea segura. */
+  /** La elegiste vos: manda sobre las pistas de Crunchyroll. */
   manual?: boolean;
+  /** La serie coincide pero la temporada es una suposición: solo se marca con evidencia. */
+  tentative?: boolean;
   /** Solo en "no encontrado" de Crunchyroll: versión de la búsqueda que lo decidió. */
   checked?: number;
 }

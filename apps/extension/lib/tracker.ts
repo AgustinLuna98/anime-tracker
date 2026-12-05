@@ -5,6 +5,7 @@ import {
   displayTitle,
   isAniListAbort,
   onRateLimitPause,
+  overflowToSequel,
   fetchListEntry,
   fetchMedia,
   fetchMediaWithEpisodes,
@@ -198,7 +199,8 @@ async function findMapping(r: Resolved, auth: StoredAuth, recheck = false): Prom
     });
     return { kind: 'not-found' };
   }
-  const mapping = toMapping(candidate.media);
+  // Revisión (bloqueante 1): la temporada de esa asociación es una suposición; se marca solo con evidencia.
+  const mapping: Mapping = { ...toMapping(candidate.media), ...(candidate.selected ? {} : { tentative: true }) };
   await setMapping(viewerId, r.mappingKey, mapping);
   return { kind: 'mapping', mapping };
 }
@@ -235,21 +237,37 @@ type Placed = { kind: 'placed'; mapping: Mapping; episode: number | null } | { k
  */
 async function place(r: Resolved, mapping: Mapping, token: string): Promise<Placed> {
   if (!r.hint) return { kind: 'placed', mapping, episode: r.episode };
+  const fetchById = (id: number) => cachedMediaWithEpisodes(id, token);
   try {
-    const anchor = await cachedMediaWithEpisodes(mapping.mediaId, token);
-    const placed = await placeEpisode(anchor, r.hint, (id) => cachedMediaWithEpisodes(id, token));
+    if (mapping.manual) return await placeManual(r, mapping, fetchById);
+    const anchor = await fetchById(mapping.mediaId);
+    const placed = await placeEpisode(anchor, r.hint, fetchById, { requireEvidence: mapping.tentative === true });
     if (placed) return { kind: 'placed', mapping: toMapping(placed.media), episode: placed.episode };
     const hasNumber = r.hint.number !== null && r.hint.number >= 1;
-    if (!hasNumber || mapping.manual) return { kind: 'placed', mapping, episode: r.episode };
-    return { kind: 'unsure' };
+    return hasNumber ? { kind: 'unsure' } : { kind: 'placed', mapping, episode: r.episode };
   } catch (err) {
     if (isAniListAbort(err) || (err instanceof AniListError && err.code === 'auth')) throw err;
-    // B-SEC-1: sin la cadena de AniList no se sabe en qué temporada va. Solo una asociación
-    // que elegiste vos, con un número dentro de su total conocido, se marca igual.
-    const fits = r.episode !== null && r.episode >= 1 && mapping.episodes !== null && r.episode <= mapping.episodes;
-    if (mapping.manual && fits) return { kind: 'placed', mapping, episode: r.episode };
+    // B-SEC-1: sin la cadena de AniList no se sabe en qué temporada va: queda pendiente.
     throw new AniListUnavailable((err as Error)?.message || 'AniList no respondió.');
   }
+}
+
+/**
+ * Revisión (bloqueante 2): la temporada que elegiste vos manda; las pistas de Crunchyroll
+ * no la cambian. Única excepción: un número que pasa el total va a la secuela inmediata
+ * ya emitida (Crunchyroll sigue la temporada 1 con el 13 cuando AniList lo tiene en la 2).
+ * B-SEC-1: sin AniList solo se marca si el número entra en el total conocido.
+ */
+async function placeManual(r: Resolved, mapping: Mapping, fetchById: (id: number) => Promise<Media>): Promise<Placed> {
+  const n = r.episode;
+  if (n === null || n < 1 || (mapping.episodes !== null && n <= mapping.episodes)) {
+    return { kind: 'placed', mapping, episode: n };
+  }
+  const anchor = await fetchById(mapping.mediaId);
+  if (anchor.episodes === null || n <= anchor.episodes) return { kind: 'placed', mapping, episode: n };
+  const next = await overflowToSequel(anchor, n, fetchById);
+  // Sin secuela emitida queda en la elegida, y registerEpisode pide revisarlo.
+  return next ? { kind: 'placed', mapping: toMapping(next.media), episode: next.episode } : { kind: 'placed', mapping, episode: n };
 }
 
 const CONNECT = 'Abrí tu app de Anime Tracker una vez para conectar la extensión con AniList.';
@@ -381,7 +399,10 @@ async function track(r: Resolved, source: TrackEvent['source'], auth: StoredAuth
     }
     event.episode = placed.episode;
     Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
-    return await registerEpisode(auth, placed.mapping, placed.episode, finish);
+    const result = await registerEpisode(auth, placed.mapping, placed.episode, finish);
+    // El reintento de una serie "sin encontrar" salió bien: deja de figurar como pendiente de elegir.
+    if (recheck && result.ok) await removeUnmatched(viewerId, r.mappingKey);
+    return result;
   } catch (err) {
     if (isTransient(err)) throw err instanceof AniListUnavailable ? err : new AniListUnavailable((err as Error).message);
     return failure(err, auth, finish);
