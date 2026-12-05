@@ -33,6 +33,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
         abortAniListRequests(session.token);
         clearSeasonCache();
       }
+      if (!current) closeAnime();
       queryClient.clear();
     }
     if (changed || current?.expiresAt !== session?.expiresAt) setSession(current);

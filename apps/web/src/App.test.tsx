@@ -232,3 +232,27 @@ it('abre la ficha con #/anime/{id} y limpia el hash al cerrarla', async () => {
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(window.location.hash).toBe('');
 });
+
+it('limpia el hash #/anime/{id} cuando se cierra sesión desde otra pestaña', async () => {
+  session();
+  vi.mocked(core.fetchViewer).mockResolvedValueOnce({ id: 7, name: 'Agustín', avatar: null });
+  vi.mocked(core.fetchWatching).mockResolvedValueOnce([]);
+  vi.mocked(core.fetchMediaDetail).mockImplementationOnce(() => new Promise(() => {}));
+  window.history.replaceState(null, '', '/#/anime/77');
+
+  await render();
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    if (host.querySelector('[role="dialog"]')) break;
+  }
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(window.location.hash).toBe('#/anime/77');
+
+  localStorage.removeItem(SESSION_ID_KEY);
+  localStorage.removeItem(REMEMBERED_KEY);
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.textContent).toContain('Anime Tracker');
+  expect(window.location.hash).toBe('');
+});
