@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { subscribeExtension } from '../extension.ts';
 import { SessionContext } from '../session.tsx';
+import { clearTmdbToken, isTmdbTokenInvalid, saveTmdbToken } from '../tmdb.ts';
 import AnimeDetailSheet from './AnimeDetailSheet.tsx';
 
 vi.mock('@anime-tracker/core', async (original) => ({
@@ -13,6 +14,8 @@ vi.mock('@anime-tracker/core', async (original) => ({
   fetchSeasonChain: vi.fn(),
   addToPlanning: vi.fn(),
   saveEntry: vi.fn(),
+  loadWhereToWatch: vi.fn(),
+  searchTmdb: vi.fn(),
 }));
 
 function makeCard(id: number, title: string): core.MediaCard {
@@ -144,12 +147,15 @@ async function renderSheet(animeId = 100, onClose = vi.fn()) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.clearAllMocks();
+  localStorage.clear();
+  clearTmdbToken();
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   vi.mocked(core.fetchMediaDetail).mockResolvedValue(makeDetail());
   vi.mocked(core.addToPlanning).mockResolvedValue({ mediaId: 100, status: 'PLANNING', progress: 0 });
   vi.mocked(core.saveEntry).mockResolvedValue({ mediaId: 100, status: 'CURRENT', progress: 0 });
+  vi.mocked(core.searchTmdb).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -479,5 +485,192 @@ describe('AnimeDetailSheet', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('muestra TMDB región AR (suscripción, gratis, alquiler/compra y atribución JustWatch) con token válido', async () => {
+    saveTmdbToken('eyJhbGciOiJIUzI1NiJ9.tmdb_token_de_prueba_1234567890');
+    vi.mocked(core.loadWhereToWatch).mockResolvedValueOnce({
+      sources: {
+        source: 'tmdb',
+        included: [
+          {
+            key: 'crunchyroll',
+            name: 'Crunchyroll',
+            logoUrl: 'https://image.tmdb.org/t/p/w92/cr.png',
+            url: 'https://www.crunchyroll.com/series/frieren',
+            confirmedInAccount: false,
+          },
+          {
+            key: 'netflix',
+            name: 'Netflix',
+            logoUrl: 'https://image.tmdb.org/t/p/w92/nf.png',
+            url: 'https://www.themoviedb.org/tv/209867/watch?locale=AR',
+            confirmedInAccount: false,
+          },
+        ],
+        free: [
+          {
+            key: 'pluto-tv',
+            name: 'Pluto TV',
+            logoUrl: null,
+            url: 'https://www.themoviedb.org/tv/209867/watch?locale=AR',
+            confirmedInAccount: false,
+          },
+        ],
+        rentOrBuy: [
+          {
+            key: 'apple-tv',
+            name: 'Apple TV+',
+            logoUrl: null,
+            url: 'https://www.themoviedb.org/tv/209867/watch?locale=AR',
+            confirmedInAccount: false,
+          },
+        ],
+        otherRegions: [],
+        notice: null,
+        attribution: { ...core.JUSTWATCH_ATTRIBUTION },
+        wholeSeries: true,
+      },
+      cache: new Map(),
+      match: { kind: 'auto', mediaType: 'tv', tmdbId: 209867, name: 'Frieren', year: 2023 },
+      candidates: [],
+      tokenInvalid: false,
+      requests: 2,
+    });
+
+    await renderSheet(100);
+    const watch = host.querySelector('section[aria-label="Dónde verlo"]')!;
+    expect(watch.getAttribute('data-watch-source')).toBe('tmdb');
+    expect(watch.textContent).toContain('(la serie)');
+    expect(watch.textContent).toContain('Incluido en');
+    expect(watch.textContent).toContain('Crunchyroll');
+    expect(watch.textContent).toContain('Netflix');
+    expect(watch.textContent).toContain('Gratis / con anuncios');
+    expect(watch.textContent).toContain('Pluto TV');
+    expect(watch.textContent).toContain('Alquiler o compra (1)');
+    expect(watch.textContent).toContain('Datos de disponibilidad: JustWatch');
+    expect(watch.querySelector('a[href="https://www.justwatch.com/"]')).not.toBeNull();
+    expect(watch.textContent).toContain('No es este');
+  });
+
+  it('permite elegir entre candidatos ambiguos con "¿Es alguno de estos?" y corrige con "No es este"', async () => {
+    saveTmdbToken('eyJhbGciOiJIUzI1NiJ9.tmdb_token_de_prueba_1234567890');
+    const hxh2011: core.TmdbCandidate = {
+      mediaType: 'tv',
+      id: 46298,
+      name: 'Hunter x Hunter',
+      originalName: 'HUNTER×HUNTER',
+      originalLanguage: 'ja',
+      genreIds: [16],
+      year: 2011,
+      posterUrl: 'https://image.tmdb.org/t/p/w185/hxh2011.jpg',
+    };
+    const hxh1999: core.TmdbCandidate = {
+      mediaType: 'tv',
+      id: 46297,
+      name: 'Hunter x Hunter (1999)',
+      originalName: 'ハンター×ハンター',
+      originalLanguage: 'ja',
+      genreIds: [16],
+      year: 1999,
+      posterUrl: null,
+    };
+
+    vi.mocked(core.loadWhereToWatch)
+      .mockResolvedValueOnce({
+        sources: {
+          source: 'anilist',
+          included: [],
+          free: [],
+          rentOrBuy: [],
+          otherRegions: [],
+          notice: core.ANILIST_NOTICE,
+          attribution: { ...core.ANILIST_ATTRIBUTION },
+          wholeSeries: false,
+        },
+        cache: new Map(),
+        match: { kind: 'ambiguous', candidates: [hxh2011, hxh1999] },
+        candidates: [hxh2011, hxh1999],
+        tokenInvalid: false,
+        requests: 2,
+      })
+      .mockImplementationOnce(async (input) => ({
+        sources: {
+          source: 'tmdb',
+          included: [
+            {
+              key: 'netflix',
+              name: 'Netflix',
+              logoUrl: null,
+              url: 'https://www.themoviedb.org/tv/46298/watch?locale=AR',
+              confirmedInAccount: false,
+            },
+          ],
+          free: [],
+          rentOrBuy: [],
+          otherRegions: [],
+          notice: null,
+          attribution: { ...core.JUSTWATCH_ATTRIBUTION },
+          wholeSeries: false,
+        },
+        cache: input.cache,
+        match: { kind: 'manual', mediaType: 'tv', tmdbId: 46298, name: 'Hunter x Hunter', year: 2011 },
+        candidates: [],
+        tokenInvalid: false,
+        requests: 1,
+      }));
+
+    await renderSheet(100);
+    const toggleBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('¿Es alguno de estos?'))!;
+    await act(async () => toggleBtn.click());
+    expect(host.textContent).toContain('Hunter x Hunter (1999)');
+
+    const pick2011 = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('2011'))!;
+    await act(async () => pick2011.click());
+    await flush();
+
+    // Se guardó como emparejamiento manual y recargó proveedores AR
+    const savedCache = core.parseTmdbCache(localStorage.getItem(core.TMDB_CACHE_KEY));
+    expect(savedCache.get(100)?.match).toMatchObject({ kind: 'manual', tmdbId: 46298 });
+    expect(host.querySelector('section[aria-label="Dónde verlo"]')?.getAttribute('data-watch-source')).toBe('tmdb');
+
+    // Corregir con "No es este": borra el emparejamiento y abre el buscador manual
+    vi.mocked(core.searchTmdb).mockResolvedValueOnce([hxh1999]);
+    const wrongBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'No es este')!;
+    await act(async () => wrongBtn.click());
+    await flush();
+
+    const afterForget = core.parseTmdbCache(localStorage.getItem(core.TMDB_CACHE_KEY));
+    expect(afterForget.has(100)).toBe(false);
+    expect(host.textContent).toContain('Elegir coincidencia en TMDB');
+    expect(host.textContent).toContain('Hunter x Hunter (1999)');
+  });
+
+  it('cae a AniList y marca token inválido si TMDB devuelve 401', async () => {
+    saveTmdbToken('eyJhbGciOiJIUzI1NiJ9.tmdb_token_vencido_1234567890');
+    vi.mocked(core.loadWhereToWatch).mockResolvedValueOnce({
+      sources: {
+        source: 'anilist',
+        included: [],
+        free: [],
+        rentOrBuy: [],
+        otherRegions: [],
+        notice: core.ANILIST_NOTICE,
+        attribution: { ...core.ANILIST_ATTRIBUTION },
+        wholeSeries: false,
+      },
+      cache: new Map(),
+      match: null,
+      candidates: [],
+      tokenInvalid: true,
+      requests: 1,
+    });
+
+    await renderSheet(100);
+    expect(isTmdbTokenInvalid()).toBe(true);
+    const watch = host.querySelector('section[aria-label="Dónde verlo"]')!;
+    expect(watch.getAttribute('data-watch-source')).toBe('anilist-fallback');
+    expect(watch.textContent).toContain('Token de TMDB inválido');
+    expect(watch.querySelector('a[href="https://www.crunchyroll.com/series/frieren"]')).not.toBeNull();
   });
 });
