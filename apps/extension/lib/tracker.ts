@@ -1,4 +1,5 @@
 import {
+  AUTO_SELECT_SCORE,
   buildImportCandidates,
   displayTitle,
   isAniListAbort,
@@ -94,7 +95,17 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
       show: info.seriesTitle,
       season,
       episode: number,
-      hint: info.kind === 'movie' ? null : { title: info.episodeTitle, number, absolute, seasonTitle: info.seasonTitle },
+      hint:
+        info.kind === 'movie'
+          ? null
+          : {
+              title: info.episodeTitle,
+              number,
+              absolute,
+              seasonTitle: info.seasonTitle,
+              seriesTitle: info.seriesTitle,
+              airDate: info.airDate ?? null,
+            },
     };
   }
   if (!payload.fallback) return null;
@@ -104,7 +115,12 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
     show: payload.fallback.seriesTitle,
     season: 1,
     episode: payload.fallback.episodeNumber,
-    hint: { title: payload.fallback.episodeTitle ?? null, number: payload.fallback.episodeNumber, seasonTitle: null },
+    hint: {
+      title: payload.fallback.episodeTitle ?? null,
+      number: payload.fallback.episodeNumber,
+      seasonTitle: null,
+      seriesTitle: payload.fallback.seriesTitle,
+    },
   };
 }
 
@@ -134,7 +150,12 @@ async function findMapping(r: Resolved, auth: StoredAuth): Promise<Found> {
     return { kind: 'retry-later', message: `No pude buscar "${r.show}" en AniList (${candidate.error}). Lo reintento más adelante.` };
   }
   searchRetry.delete(retryKey);
-  if (!candidate?.media || !candidate.selected) {
+  // Crunchyroll numera las temporadas a su manera (Black Clover Season 2 es su temporada 6):
+  // si la serie coincide bien pero AniList tiene menos temporadas, se asocia la última
+  // conocida y placeEpisode decide dónde va cada episodio (o pregunta si no es seguro).
+  const seriesOnly =
+    r.hint !== null && !!candidate?.media && !candidate.seasonExact && (candidate.titleScore ?? 0) >= AUTO_SELECT_SCORE;
+  if (!candidate?.media || (!candidate.selected && !seriesOnly)) {
     // Coincidencia incierta o sin resultados: no lo buscamos en cada episodio y queda para que elijas vos.
     await setMapping(viewerId, r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
     return { kind: 'not-found' };
@@ -165,21 +186,27 @@ const toMapping = (m: Media): Mapping => ({
   cover: m.coverImage.large,
 });
 
+type Placed = { kind: 'placed'; mapping: Mapping; episode: number | null } | { kind: 'unsure' };
+
 /**
  * La temporada de AniList y el número que le corresponden al capítulo. Crunchyroll
- * a veces corta las temporadas distinto: lo ubicamos por el nombre del capítulo
- * o, si no, por el número (pasando a la secuela si se pasa del total).
+ * a veces corta las temporadas distinto: lo ubicamos por el nombre del capítulo, la
+ * numeración corrida, la fecha de emisión o el número (pasando a la secuela si se pasa
+ * del total). Si no es seguro, "unsure": se pregunta en vez de marcar otro episodio,
+ * salvo que la asociación la hayas elegido vos.
  */
-async function place(r: Resolved, mapping: Mapping, token: string): Promise<{ mapping: Mapping; episode: number | null }> {
-  if (!r.hint) return { mapping, episode: r.episode };
+async function place(r: Resolved, mapping: Mapping, token: string): Promise<Placed> {
+  if (!r.hint) return { kind: 'placed', mapping, episode: r.episode };
   try {
     const anchor = await cachedMediaWithEpisodes(mapping.mediaId, token);
     const placed = await placeEpisode(anchor, r.hint, (id) => cachedMediaWithEpisodes(id, token));
-    if (!placed) return { mapping, episode: r.episode };
-    return { mapping: toMapping(placed.media), episode: placed.episode };
+    if (placed) return { kind: 'placed', mapping: toMapping(placed.media), episode: placed.episode };
+    const hasNumber = r.hint.number !== null && r.hint.number >= 1;
+    if (!hasNumber || mapping.manual) return { kind: 'placed', mapping, episode: r.episode };
+    return { kind: 'unsure' };
   } catch {
     // AniList no respondió: seguimos con lo que sabemos.
-    return { mapping, episode: r.episode };
+    return { kind: 'placed', mapping, episode: r.episode };
   }
 }
 
@@ -271,6 +298,14 @@ async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise
       return notFound();
     }
     const placed = await place(r, found.mapping, auth.token);
+    if (placed.kind === 'unsure') {
+      // Una sola vez por serie: después solo se anota hasta dónde viste, para elegir a mano.
+      if (await trackUnmatched(viewerId, r, payload.source)) return { ok: false, message: '', silent: true };
+      return {
+        ...(await finish('needs-review', `No sé con seguridad en qué temporada de AniList va "${r.show}" ep ${r.episode}. Elegí cuál es.`, false)),
+        unmatched: { key: r.mappingKey, show: r.show },
+      };
+    }
     event.episode = placed.episode;
     Object.assign(event, { mediaTitle: placed.mapping.title, mediaUrl: placed.mapping.siteUrl, cover: placed.mapping.cover });
     return await registerEpisode(auth, placed.mapping, placed.episode, finish);
@@ -297,6 +332,7 @@ async function pickLocked(key: string, choice: AnimeChoice, auth: StoredAuth): P
     episodes: choice.episodes,
     siteUrl: choice.siteUrl,
     cover: choice.cover,
+    manual: true,
   };
   const associate = async () => {
     await setMapping(viewerId, key, mapping);

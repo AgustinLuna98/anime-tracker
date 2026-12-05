@@ -27,6 +27,8 @@ export interface Mapping {
   cover: string | null;
   /** Solo en "no es anime": lo dijiste vos (si no, es que no lo encontramos y se puede elegir a mano). */
   dismissed?: boolean;
+  /** La elegiste vos: se usa aunque la temporada no sea segura. */
+  manual?: boolean;
 }
 
 /** Una serie que no encontramos en AniList y todavía podés elegir a mano. */
