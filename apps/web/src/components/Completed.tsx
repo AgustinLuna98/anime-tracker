@@ -1,7 +1,7 @@
 import { displayTitle, fetchCompleted } from '@anime-tracker/core';
 import { useQuery } from '@tanstack/react-query';
+import { animeHref } from '../hashRoute.ts';
 import { useSession } from '../session.tsx';
-import { providerLink } from '../providerLink.ts';
 import EmptyState from './ui/EmptyState.tsx';
 import Poster from './ui/Poster.tsx';
 
@@ -25,7 +25,7 @@ export default function Completed() {
     </h2>
     <div className={grid}>
       {query.data.map(({ id, media, progress }) => (
-        <a key={id} href={providerLink(media.siteUrl, 'AniList')?.href} target="_blank" rel="noreferrer" className="group rounded-xl">
+        <a key={id} href={animeHref(media.id)} className="group rounded-xl">
           <Poster src={media.coverImage.large}>
             <span className="absolute right-2 bottom-2 rounded-lg bg-bg/95 px-2 py-1 text-xs font-semibold text-success tabular-nums">✓ {progress} eps</span>
           </Poster>

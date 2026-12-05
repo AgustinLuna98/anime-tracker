@@ -3,14 +3,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import { clearSeasonCache } from './calendar.ts';
+import AnimeDetailSheet from './components/AnimeDetailSheet.tsx';
 import Calendar from './components/Calendar.tsx';
 import Completed from './components/Completed.tsx';
+import Discover from './components/Discover.tsx';
 import ExtensionUpdateNotice from './components/ExtensionUpdateNotice.tsx';
 import Header from './components/Header.tsx';
 import Import from './components/Import.tsx';
 import Login from './components/Login.tsx';
-import Recommendations from './components/Recommendations.tsx';
 import Watching from './components/Watching.tsx';
+import { closeAnime, useAnimeHashRoute } from './hashRoute.ts';
 import { SessionContext } from './session.tsx';
 import { useExtension } from './extension.ts';
 import { useRateLimitPause } from './useRateLimitPause.ts';
@@ -39,6 +41,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
 
   const handleLogout = useCallback(() => {
     if (session) logout(session.sessionId);
+    closeAnime();
     syncSession();
   }, [session, syncSession]);
 
@@ -77,6 +80,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
 
 function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [tab, setTab] = useState<Screen>(readTab);
+  const animeId = useAnimeHashRoute();
   const { pause, seconds } = useRateLimitPause();
   const viewer = useQuery({ queryKey: ['viewer'], queryFn: () => fetchViewer(token), staleTime: Infinity });
 
@@ -116,7 +120,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
         <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
         {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('list')} />}
         {tab === 'calendar' && <Calendar />}
-        {tab === 'discover' && <div className="space-y-5"><p className="rounded-xl border border-line bg-surface px-4 py-3 text-sm text-muted"><strong className="text-text">Próximamente</strong> · Búsqueda y tendencias</p><Recommendations /></div>}
+        {tab === 'discover' && <Discover />}
         {tab === 'list' && <Completed />}
         {tab === 'import' && <Import onDone={() => setTab('watching')} />}
         {tab === 'settings' && <section className="rounded-2xl border border-line bg-surface p-5">
@@ -124,6 +128,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
           <p className="mt-1 text-sm text-muted">Sesión iniciada como {viewer.data.name}.</p>
         </section>}
       </main>
+      {animeId !== null && <AnimeDetailSheet animeId={animeId} onClose={closeAnime} />}
     </SessionContext.Provider>
   );
 }
