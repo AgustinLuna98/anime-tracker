@@ -243,6 +243,27 @@ describe('Black Clover Season 2 (secuela en emisión, reportado en 0.5.1)', () =
     expect(await getMapping(key)).toMatchObject({ mediaId: 195604, manual: true });
   });
 
+  it('si la versión anterior la dejó "sin encontrar", se vuelve a buscar una vez y se marca', async () => {
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null });
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    await watch();
+    expect(api.searchAnime).toHaveBeenCalledTimes(1);
+    expect(api.saveEntry).toHaveBeenCalledWith('t', { mediaId: 195604, progress: 1, status: 'CURRENT' });
+    expect(await getMapping(key)).toMatchObject({ mediaId: 195604 });
+  });
+
+  it('no vuelve a buscar lo que ya revisó esta versión ni lo que dijiste que no es anime', async () => {
+    api.fetchCrunchyrollEpisode.mockResolvedValue(crunchyrollEpisodeInfo(blackClover171));
+    api.fetchCrunchyrollSeasonStart.mockResolvedValue(171);
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null, checked: 2 });
+    expect((await watch()).ok).toBe(false);
+    await setMapping(key, { mediaId: -1, title: 'Black Clover', episodes: null, siteUrl: null, cover: null, dismissed: true });
+    expect(await watch()).toMatchObject({ silent: true });
+    expect(api.searchAnime).not.toHaveBeenCalled();
+    expect(api.saveEntry).not.toHaveBeenCalled();
+  });
+
   it('una asociación elegida a mano se respeta aunque la temporada no sea segura', async () => {
     await setMapping(key, { mediaId: 97940, title: 'Black Clover', episodes: 170, siteUrl: null, cover: null, manual: true });
     const info = crunchyrollEpisodeInfo(blackCloverRelative1)!;

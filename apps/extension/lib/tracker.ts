@@ -32,6 +32,11 @@ import {
 } from './storage.ts';
 
 const NOT_ANIME = -1;
+/**
+ * Versión de la búsqueda de temporadas de Crunchyroll. Una serie que una versión
+ * anterior no pudo asociar (sin que dijeras "no es anime") se vuelve a buscar una vez.
+ */
+const SEASON_MATCHER = 2;
 
 /*
  * Revisión M3: todo lo que se guarda va a la cuenta de AniList conectada (auth.viewer.id).
@@ -127,9 +132,9 @@ async function resolve(payload: WatchedPayload): Promise<Resolved | null> {
 /** El resultado de buscar la serie: la asociación, "no está" (para elegir a mano) o "falló, reintentar". */
 type Found = { kind: 'mapping'; mapping: Mapping } | { kind: 'not-found' } | { kind: 'retry-later'; message: string };
 
-async function findMapping(r: Resolved, auth: StoredAuth): Promise<Found> {
+async function findMapping(r: Resolved, auth: StoredAuth, recheck = false): Promise<Found> {
   const viewerId = auth.viewer.id;
-  const saved = await getMapping(viewerId, r.mappingKey);
+  const saved = recheck ? null : await getMapping(viewerId, r.mappingKey);
   if (saved) return saved.mediaId === NOT_ANIME ? { kind: 'not-found' } : { kind: 'mapping', mapping: saved };
 
   const retryKey = `${viewerId}:${r.mappingKey}`;
@@ -157,7 +162,14 @@ async function findMapping(r: Resolved, auth: StoredAuth): Promise<Found> {
     r.hint !== null && !!candidate?.media && !candidate.seasonExact && (candidate.titleScore ?? 0) >= AUTO_SELECT_SCORE;
   if (!candidate?.media || (!candidate.selected && !seriesOnly)) {
     // Coincidencia incierta o sin resultados: no lo buscamos en cada episodio y queda para que elijas vos.
-    await setMapping(viewerId, r.mappingKey, { mediaId: NOT_ANIME, title: r.show, episodes: null, siteUrl: null, cover: null });
+    await setMapping(viewerId, r.mappingKey, {
+      mediaId: NOT_ANIME,
+      title: r.show,
+      episodes: null,
+      siteUrl: null,
+      cover: null,
+      ...(r.hint ? { checked: SEASON_MATCHER } : {}),
+    });
     return { kind: 'not-found' };
   }
   const mapping = toMapping(candidate.media);
@@ -286,12 +298,14 @@ async function watchedLocked(payload: WatchedPayload, auth: StoredAuth): Promise
 
   try {
     const known = await getMapping(viewerId, r.mappingKey);
-    if (known?.mediaId === NOT_ANIME) {
+    // Crunchyroll: lo que una versión anterior no pudo asociar se vuelve a buscar una vez (Black Clover Season 2).
+    const recheck = known?.mediaId === NOT_ANIME && !known.dismissed && r.hint !== null && known.checked !== SEASON_MATCHER;
+    if (known?.mediaId === NOT_ANIME && !recheck) {
       if (known.dismissed) return { ok: false, message: '', silent: true };
       // Ya te avisamos: solo anotamos hasta dónde viste. Si lo marcó una versión anterior sin preguntarte, te avisamos una vez.
       return (await trackUnmatched(viewerId, r, payload.source)) ? { ok: false, message: '', silent: true } : notFound();
     }
-    const found = await findMapping(r, auth);
+    const found = await findMapping(r, auth, recheck);
     if (found.kind === 'retry-later') return finish('error', found.message, false);
     if (found.kind === 'not-found') {
       await trackUnmatched(viewerId, r, payload.source);

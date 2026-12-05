@@ -29,6 +29,8 @@ export interface Mapping {
   dismissed?: boolean;
   /** La elegiste vos: se usa aunque la temporada no sea segura. */
   manual?: boolean;
+  /** Solo en "no encontrado" de Crunchyroll: versión de la búsqueda que lo decidió. */
+  checked?: number;
 }
 
 /** Una serie que no encontramos en AniList y todavía podés elegir a mano. */
