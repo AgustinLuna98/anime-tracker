@@ -32,7 +32,8 @@ export interface ImportDeps {
 /**
  * AniList guarda cada temporada como un anime aparte, unidos por relaciones SEQUEL.
  * Para "Temporada 3" partimos de la primera y seguimos la cadena dos veces (un
- * especial o una película en el medio se saltean).
+ * especial o una película en el medio se saltean). No avanza a una temporada que
+ * todavía no se estrenó.
  */
 export async function findSeason(
   base: Media,
@@ -42,7 +43,8 @@ export async function findSeason(
   let current = base;
   for (let i = 1; i < season; i++) {
     const next = await adjacentSeason(current, 'SEQUEL', fetchById);
-    if (!next) return { media: current, exact: false };
+    // B-SEC-2: una temporada anunciada (NOT_YET_RELEASED) no se elige: queda la anterior, sin certeza.
+    if (!next || next.status === 'NOT_YET_RELEASED') return { media: current, exact: false };
     current = next;
   }
   return { media: current, exact: true };

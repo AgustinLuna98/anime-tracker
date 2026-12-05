@@ -346,11 +346,16 @@ export async function placeEpisode(
   // Sin nombre ni otras pistas, si el número entra en la temporada asociada no hace falta consultar nada.
   if (!name && absolute === null && airDate === null && !options.requireEvidence) {
     if (number === null) return null;
-    if (anchor.episodes === null || number <= anchor.episodes) return { media: anchor, episode: number, via: 'number' };
+    if (anchor.episodes === null || number <= anchor.episodes) {
+      // B-SEC-2: nunca una temporada anunciada ni un episodio que todavía no salió.
+      return hasAired(anchor, number, now) ? { media: anchor, episode: number, via: 'number' } : null;
+    }
   }
 
   const chain = await loadChain(anchor, hint.seriesTitle?.trim() || null, fetchById);
-  const result = (at: Found, via: Placement['via']): Placement => ({ media: chain.list[at.index]!, episode: at.episode, via });
+  // B-SEC-2: ninguna salida marca una temporada anunciada ni un episodio que todavía no salió.
+  const result = (at: Found, via: Placement['via']): Placement | null =>
+    hasAired(chain.list[at.index]!, at.episode, now) ? { media: chain.list[at.index]!, episode: at.episode, via } : null;
 
   // 1. Por nombre.
   if (name) {
@@ -384,7 +389,10 @@ export async function placeEpisode(
   let index = chain.anchorIndex;
   const seasonTitle = hint.seasonTitle?.trim();
   if (seasonTitle && chain.list.length > 1) {
-    const scored = chain.list.map((m, i) => ({ i, s: seasonScore(m, seasonTitle) })).sort((a, b) => b.s - a.s);
+    // Una temporada anunciada no compite: el nombre no alcanza para saltar a ella.
+    const scored = chain.list
+      .map((m, i) => ({ i, s: m.status === 'NOT_YET_RELEASED' ? 0 : seasonScore(m, seasonTitle) }))
+      .sort((a, b) => b.s - a.s);
     const [first, second] = scored;
     if (first && first.s >= 0.75 && first.s - (second?.s ?? 0) >= 0.05) index = first.i;
   }
