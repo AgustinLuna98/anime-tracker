@@ -18,13 +18,14 @@ import {
   type SeasonChain,
 } from '@anime-tracker/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   buildFallbackWatchPlatforms,
   CR_CONFIRM_STALE_MS,
   DETAIL_STALE_MS,
   detailToDubRequest,
   formatLabel,
+  hexToRgba,
   LIST_CHIP_TONE,
   listStatusChip,
   safeHexColor,
@@ -67,8 +68,13 @@ export default function AnimeDetailSheet({
   const [expandedChain, setExpandedChain] = useState<SeasonChain | null>(null);
   const [loadingChain, setLoadingChain] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
+  const activeAnimeIdRef = useRef(animeId);
+  const chainAbortRef = useRef<AbortController | null>(null);
+  activeAnimeIdRef.current = animeId;
 
   useEffect(() => {
+    chainAbortRef.current?.abort();
+    chainAbortRef.current = null;
     setEditing(false);
     setEditorBusy(false);
     setActionBusy(null);
@@ -77,6 +83,10 @@ export default function AnimeDetailSheet({
     setExpandedChain(null);
     setLoadingChain(false);
     setChainError(null);
+    return () => {
+      chainAbortRef.current?.abort();
+      chainAbortRef.current = null;
+    };
   }, [animeId]);
 
   const detailQuery = useQuery({
@@ -114,9 +124,8 @@ export default function AnimeDetailSheet({
 
   const anilistUrl = detail ? providerLink(detail.siteUrl, 'anilist')?.href ?? null : null;
 
-  const applyEntryUpdate = (saved: ListEntryState) => {
-    if (!detail) return;
-    queryClient.setQueryData<MediaDetail>(['media-detail', viewer.id, detail.id], (prev) =>
+  const applyEntryUpdate = (mediaId: number, saved: ListEntryState) => {
+    queryClient.setQueryData<MediaDetail>(['media-detail', viewer.id, mediaId], (prev) =>
       prev ? { ...prev, mediaListEntry: { status: saved.status, progress: saved.progress } } : prev,
     );
     void queryClient.invalidateQueries({ queryKey: ['watching'] });
@@ -126,30 +135,36 @@ export default function AnimeDetailSheet({
     void queryClient.invalidateQueries({ queryKey: ['calendar'] });
   };
 
-  const runAction = async (kind: string, fn: () => Promise<ListEntryState>) => {
+  const runAction = async (kind: string, mediaId: number, fn: () => Promise<ListEntryState>) => {
     setActionBusy(kind);
     setActionError(null);
     try {
       const saved = await fn();
-      applyEntryUpdate(saved);
+      applyEntryUpdate(mediaId, saved);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : String(err));
+      if (activeAnimeIdRef.current === mediaId) {
+        setActionError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setActionBusy(null);
+      if (activeAnimeIdRef.current === mediaId) {
+        setActionBusy(null);
+      }
     }
   };
 
   const handlePlan = () => {
     if (!detail) return;
-    void runAction('plan', async () => {
-      await addToPlanning(token, detail.id);
+    const mediaId = detail.id;
+    void runAction('plan', mediaId, async () => {
+      await addToPlanning(token, mediaId);
       return { status: 'PLANNING', progress: 0 };
     });
   };
 
   const handleStart = () => {
     if (!detail) return;
-    void runAction('start', () => saveEntry(token, { mediaId: detail.id, status: 'CURRENT', progress: 0 }));
+    const mediaId = detail.id;
+    void runAction('start', mediaId, () => saveEntry(token, { mediaId, status: 'CURRENT', progress: 0 }));
   };
 
   const handleWatched = () => {
@@ -158,11 +173,13 @@ export default function AnimeDetailSheet({
       setEditing((open) => editorBusy || !open);
       return;
     }
-    void runAction('watched', () => saveEntry(token, { mediaId: detail.id, ...watchedUpdate(detail) }));
+    const mediaId = detail.id;
+    void runAction('watched', mediaId, () => saveEntry(token, { mediaId, ...watchedUpdate(detail) }));
   };
 
   const handleIncrement = () => {
     if (!detail?.mediaListEntry) return;
+    const mediaId = detail.id;
     const nextProgress = detail.mediaListEntry.progress + 1;
     const finished = detail.episodes !== null && nextProgress >= detail.episodes;
     const status = finished
@@ -170,28 +187,38 @@ export default function AnimeDetailSheet({
       : detail.mediaListEntry.status === 'REPEATING'
         ? 'REPEATING'
         : 'CURRENT';
-    void runAction('increment', () => saveEntry(token, { mediaId: detail.id, progress: nextProgress, status }));
+    void runAction('increment', mediaId, () => saveEntry(token, { mediaId, progress: nextProgress, status }));
   };
 
   const handleSaveProgress = async (update: ProgressUpdate) => {
     if (!detail) return;
+    const mediaId = detail.id;
     const currentStatus = detail.mediaListEntry?.status;
     const status = currentStatus === 'REPEATING' && update.status === 'CURRENT' ? 'REPEATING' : update.status;
-    const saved = await saveEntry(token, { mediaId: detail.id, progress: update.progress, status });
-    applyEntryUpdate(saved);
+    const saved = await saveEntry(token, { mediaId, progress: update.progress, status });
+    applyEntryUpdate(mediaId, saved);
   };
 
   const handleExpandChain = async () => {
     if (!detail || loadingChain) return;
+    const targetId = detail.id;
+    chainAbortRef.current?.abort();
+    const controller = new AbortController();
+    chainAbortRef.current = controller;
     setLoadingChain(true);
     setChainError(null);
     try {
-      const full = await fetchSeasonChain(detail, token);
+      const full = await fetchSeasonChain(detail, token, { signal: controller.signal });
+      if (controller.signal.aborted || activeAnimeIdRef.current !== targetId) return;
       setExpandedChain(full);
     } catch (err) {
+      if (controller.signal.aborted || activeAnimeIdRef.current !== targetId) return;
       setChainError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingChain(false);
+      if (chainAbortRef.current === controller) chainAbortRef.current = null;
+      if (!controller.signal.aborted && activeAnimeIdRef.current === targetId) {
+        setLoadingChain(false);
+      }
     }
   };
 
@@ -334,6 +361,7 @@ function DetailBody({
   const banner = providerLink(detail.bannerImage)?.href ?? null;
   const cover = providerLink(detail.coverImage.extraLarge ?? detail.coverImage.large)?.href ?? null;
   const glowColor = safeHexColor(detail.coverImage.color) ?? '#7c5cff';
+  const glowTint = hexToRgba(glowColor, 0.22);
   const trailer = providerLink(detail.trailerUrl, 'youtube')?.href ?? null;
   const entry = detail.mediaListEntry;
   const entryChip = listStatusChip(entry?.status);
@@ -365,9 +393,10 @@ function DetailBody({
           ) : (
             <div
               aria-hidden="true"
+              data-hero-fallback=""
               className="h-full w-full"
               style={{
-                background: `radial-gradient(circle at 25% 30%, ${glowColor}38, transparent 68%), linear-gradient(180deg, #131626, #0b0d17)`,
+                backgroundImage: `radial-gradient(circle at 25% 30%, ${glowTint}, transparent 68%), linear-gradient(180deg, #131626, #0b0d17)`,
               }}
             />
           )}

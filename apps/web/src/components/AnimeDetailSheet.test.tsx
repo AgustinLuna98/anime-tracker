@@ -325,4 +325,101 @@ describe('AnimeDetailSheet', () => {
     act(() => closeBtn.click());
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('descarta la cadena de temporadas si el usuario cambia de ficha antes de que responda AniList', async () => {
+    const detailA = makeDetail({ id: 100 });
+    const detailB = makeDetail({
+      id: 200,
+      title: { romaji: 'Otra Serie', english: 'Otra Serie', native: null, userPreferred: 'Otra Serie' },
+      relations: [],
+    });
+
+    vi.mocked(core.fetchMediaDetail).mockImplementation(async (id) => (id === 100 ? detailA : detailB));
+
+    let resolveChain!: (value: core.SeasonChain) => void;
+    let capturedSignal: AbortSignal | undefined;
+    vi.mocked(core.fetchSeasonChain).mockImplementationOnce((_detail, _token, opts) => {
+      capturedSignal = opts?.signal;
+      return new Promise<core.SeasonChain>((resolve) => {
+        resolveChain = resolve;
+      });
+    });
+
+    const { client, onClose } = await renderSheet(100);
+    const expandBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Ver toda la cadena'))!;
+    act(() => expandBtn.click());
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // El usuario cambia rápido a la ficha 200 antes de que termine fetchSeasonChain de 100
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+            <AnimeDetailSheet animeId={200} onClose={onClose} />
+          </SessionContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(host.textContent).toContain('Otra Serie');
+
+    // Aunque la promesa vieja resuelva después, no pisa la ficha actual
+    await act(async () => {
+      resolveChain({
+        items: [
+          core.detailAsChainMedia(detailA),
+          {
+            id: 999,
+            type: 'ANIME',
+            format: 'TV',
+            title: { romaji: 'Temporada Vieja 999', english: 'Temporada Vieja 999', native: null, userPreferred: 'Temporada Vieja 999' },
+            season: null,
+            seasonYear: 2027,
+            status: 'FINISHED',
+            episodes: 12,
+            coverImage: { large: null },
+            siteUrl: null,
+            mediaListEntry: null,
+          },
+        ],
+        currentIndex: 0,
+        pendingIds: [],
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(host.textContent).toContain('Otra Serie');
+    expect(host.textContent).not.toContain('Temporada Vieja 999');
+  });
+
+  it('arma un degradado válido con hex de 3 dígitos y usa respaldo si coverImage.color es inválido', async () => {
+    vi.mocked(core.fetchMediaDetail).mockResolvedValueOnce(
+      makeDetail({
+        id: 100,
+        bannerImage: null,
+        coverImage: { extraLarge: null, large: null, color: '#f0a' },
+      }),
+    );
+
+    await renderSheet(100);
+    const heroShortHex = host.querySelector<HTMLElement>('[data-hero-fallback]')!;
+    expect(heroShortHex.getAttribute('style')).toContain('rgba(255, 0, 170, 0.22)');
+    expect(heroShortHex.getAttribute('style')).not.toContain('#f0a38');
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    vi.mocked(core.fetchMediaDetail).mockResolvedValueOnce(
+      makeDetail({
+        id: 101,
+        bannerImage: null,
+        coverImage: { extraLarge: null, large: null, color: 'not-a-hex' },
+      }),
+    );
+
+    await renderSheet(101);
+    const heroFallback = host.querySelector<HTMLElement>('[data-hero-fallback]')!;
+    expect(heroFallback.getAttribute('style')).toContain('rgba(124, 92, 255, 0.22)');
+  });
 });
