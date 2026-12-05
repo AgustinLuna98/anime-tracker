@@ -6,16 +6,28 @@ export interface ArPlatformMeta {
 
 const PROVIDER_DOMAINS = new Map<string, readonly string[]>([
   ['anilist', ['anilist.co']],
+  ['tmdb', ['themoviedb.org']],
+  ['justwatch', ['justwatch.com']],
   ['crunchyroll', ['crunchyroll.com']],
   ['netflix', ['netflix.com']],
   ['amazon prime video', ['primevideo.com', 'amazon.com', 'amazon.com.ar']],
   ['prime video', ['primevideo.com', 'amazon.com', 'amazon.com.ar']],
+  ['amazon video', ['primevideo.com', 'amazon.com', 'amazon.com.ar']],
   ['disney plus', ['disneyplus.com']],
   ['disney+', ['disneyplus.com']],
   ['max', ['max.com', 'hbomax.com']],
   ['hbo max', ['hbomax.com', 'max.com']],
+  ['apple tv+', ['tv.apple.com', 'apple.com']],
+  ['apple tv plus', ['tv.apple.com', 'apple.com']],
+  ['apple tv', ['tv.apple.com', 'apple.com']],
+  ['paramount+', ['paramountplus.com']],
+  ['paramount plus', ['paramountplus.com']],
   ['anime onegai', ['animeonegai.com']],
   ['pluto tv', ['pluto.tv']],
+  ['claro video', ['clarovideo.com']],
+  ['google play', ['play.google.com']],
+  ['google play movies', ['play.google.com']],
+  ['google play películas', ['play.google.com']],
   ['youtube', ['youtube.com', 'youtu.be']],
 ]);
 
