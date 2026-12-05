@@ -607,6 +607,22 @@ describe('revisión fix secuelas: los 6 ensayos del Revisor', () => {
       vi.restoreAllMocks();
     });
 
+    it('cerrar sesión en la web mientras se reintenta: los conserva y se marcan con un login nuevo', async () => {
+      await pendingTwo();
+      const { endSession } = await import('../lib/session.ts');
+      api.fetchMediaWithEpisodes.mockImplementation(async () => {
+        await endSession('app-logout', { sessionId: 'sess_test_1' });
+        throw new AniListError('Se canceló la consulta.', 0, 'aborted');
+      });
+      await retryPendingEpisodes();
+      expect(api.fetchMediaWithEpisodes).toHaveBeenCalledTimes(1);
+      expect(api.saveEntry).not.toHaveBeenCalled();
+      expect(await storage.getAuth()).toBeNull();
+      expect(await getRetries()).toHaveLength(2);
+      await reconnectAndRetry();
+      vi.restoreAllMocks();
+    });
+
     it('desconectar mientras se reintenta: los conserva y se marcan al reconectar', async () => {
       await pendingTwo();
       api.fetchMediaWithEpisodes.mockImplementation(async () => {
