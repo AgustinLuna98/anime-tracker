@@ -13,7 +13,7 @@ export const CARD_FIELDS = /* GraphQL */ `
     episodes
     season
     seasonYear
-    coverImage { large color }
+    coverImage { extraLarge large color }
     averageScore
     genres
     isAdult
@@ -118,7 +118,7 @@ export const AIRING_SCHEDULE_QUERY = /* GraphQL */ `
           format
           episodes
           isAdult
-          coverImage { extraLarge large color }
+          coverImage { large color }
           bannerImage
           description(asHtml: true)
           genres

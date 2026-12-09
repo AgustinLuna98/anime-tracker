@@ -31,14 +31,41 @@ type Token = string | null | undefined;
 
 type RawCard = Partial<MediaCard> & { id: number; title: MediaCard['title'] };
 
-/** Solo imágenes https (una URL rara de la API no llega a un <img src>). */
-export function httpsImage(url: unknown): string | null {
-  if (typeof url !== 'string' || url.length > 2000) return null;
+const ANILIST_IMAGE_DOMAINS = ['anilist.co'] as const;
+const STREAMING_THUMB_DOMAINS = ['crunchyroll.com', 'vrv.co', 'anilist.co'] as const;
+
+function matchesAllowedDomain(hostname: string, domains: readonly string[]): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function safeHttpsImageFor(url: unknown, domains: readonly string[]): string | null {
+  if (typeof url !== 'string' || url.length === 0 || url.length > 2000) return null;
+  if (/[\s\\]/.test(url)) return null;
   try {
-    return new URL(url).protocol === 'https:' ? url : null;
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password || parsed.port) return null;
+    if (!matchesAllowedDomain(parsed.hostname, domains)) return null;
+    return parsed.href;
   } catch {
     return null;
   }
+}
+
+/** Solo imágenes HTTPS alojadas en AniList (sin puerto ni credenciales). */
+export function anilistImage(url: unknown): string | null {
+  return safeHttpsImageFor(url, ANILIST_IMAGE_DOMAINS);
+}
+
+/** Solo miniaturas de episodios HTTPS de CDNs esperables (Crunchyroll, VRV, AniList). */
+export function streamingThumbnailImage(url: unknown): string | null {
+  return safeHttpsImageFor(url, STREAMING_THUMB_DOMAINS);
+}
+
+/** Alias retrocompatible para imágenes de AniList (portada, banner, relaciones). */
+export function httpsImage(url: unknown): string | null {
+  return anilistImage(url);
 }
 
 function toCard(raw: RawCard): MediaCard {
@@ -255,8 +282,8 @@ function toStreamingEpisodes(raw: Partial<StreamingEpisode>[] | null | undefined
     .filter((ep): ep is Partial<StreamingEpisode> => !!ep && typeof ep === 'object')
     .map((ep) => ({
       title: typeof ep.title === 'string' ? ep.title : null,
-      thumbnail: httpsImage(ep.thumbnail),
-      url: httpsImage(ep.url),
+      thumbnail: streamingThumbnailImage(ep.thumbnail),
+      url: streamingThumbnailImage(ep.url),
       site: typeof ep.site === 'string' ? ep.site : null,
     }));
 }

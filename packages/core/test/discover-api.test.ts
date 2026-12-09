@@ -82,6 +82,7 @@ describe('searchMedia', () => {
     expect(r.hasNextPage).toBe(true);
     expect(bodies()[0]!.variables).toEqual({ search: 'frieren', page: 1, perPage: 20, format_in: ['TV', 'TV_SHORT'], status: 'RELEASING' });
     expect(bodies()[0]!.query).toContain('isAdult: false');
+    expect(bodies()[0]!.query).toContain('extraLarge');
     expect(headers()[0]!.Authorization).toBe('Bearer tok');
   });
 });
@@ -211,7 +212,7 @@ describe('fetchAiringSchedules', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('normaliza streamingEpisodes, bannerImage, sinopsis saneada y metadatos solo con imágenes https', async () => {
+  it('normaliza streamingEpisodes, bannerImage y portada solo desde hosts permitidos y rechaza evil.example', async () => {
     fetchMock.mockResolvedValueOnce(
       ok({
         Page: {
@@ -219,33 +220,45 @@ describe('fetchAiringSchedules', () => {
           airingSchedules: [
             airing(1, 50, {
               episodes: 12,
+              coverImage: { large: 'https://s4.anilist.co/cover.jpg', color: '#000' },
               bannerImage: 'https://s4.anilist.co/banner.jpg',
               description: '<b>Historia</b><script>alert(1)</script><br>Corta',
               genres: ['Action', 'Fantasy'],
               averageScore: 86,
               studios: { nodes: [{ name: 'MAPPA' }] },
               streamingEpisodes: [
-                { title: 'Episode 1', thumbnail: 'https://img.example/ep1.jpg', url: 'https://crunchyroll.com/1', site: 'Crunchyroll' },
-                { title: 'Episode 2', thumbnail: 'javascript:alert(1)', url: 'http://insecure.example/2', site: 'Other' },
+                { title: 'Episode 1', thumbnail: 'https://img1.ak.crunchyroll.com/ep1.jpg', url: 'https://www.crunchyroll.com/watch/1', site: 'Crunchyroll' },
+                { title: 'Episode 2', thumbnail: 'https://evil.example/tracker.png', url: 'https://evil.example/2', site: 'Crunchyroll' },
+                { title: 'Episode 3', thumbnail: 'https://user:pass@img1.ak.crunchyroll.com/ep3.jpg', url: 'https://img1.ak.crunchyroll.com:8443/ep3', site: 'Crunchyroll' },
               ],
+            }),
+            airing(2, 51, {
+              coverImage: { large: 'https://evil.example/cover.png', color: null },
+              bannerImage: 'https://evil.example/banner.png',
             }),
           ],
         },
       }),
     );
     const r = await settle(fetchAiringSchedules({ from: 0, to: 1 }));
+    const querySent = bodies()[0]!.query as string;
+    expect(querySent).not.toContain('extraLarge');
     expect(r.items[0]!.media).toMatchObject({
       episodes: 12,
+      coverImage: { large: 'https://s4.anilist.co/cover.jpg', color: '#000' },
       bannerImage: 'https://s4.anilist.co/banner.jpg',
       synopsis: '<b>Historia</b><br>Corta',
       genres: ['Action', 'Fantasy'],
       averageScore: 86,
       studios: ['MAPPA'],
       streamingEpisodes: [
-        { title: 'Episode 1', thumbnail: 'https://img.example/ep1.jpg', url: 'https://crunchyroll.com/1', site: 'Crunchyroll' },
-        { title: 'Episode 2', thumbnail: null, url: null, site: 'Other' },
+        { title: 'Episode 1', thumbnail: 'https://img1.ak.crunchyroll.com/ep1.jpg', url: 'https://www.crunchyroll.com/watch/1', site: 'Crunchyroll' },
+        { title: 'Episode 2', thumbnail: null, url: null, site: 'Crunchyroll' },
+        { title: 'Episode 3', thumbnail: null, url: null, site: 'Crunchyroll' },
       ],
     });
+    expect(r.items[1]!.media.coverImage).toEqual({ large: null, color: null });
+    expect(r.items[1]!.media.bannerImage).toBeNull();
   });
 
   it('"Lo que sigo" con lista vacía no consulta', async () => {
