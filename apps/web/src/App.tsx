@@ -118,7 +118,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   return (
     <SessionContext.Provider value={{ token, viewer: viewer.data }}>
       <Header tab={tab} onTab={setTab} onLogout={onLogout} />
-      <main className="mx-auto max-w-6xl px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8">
+      <main className={`mx-auto px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8 ${tab === 'calendar' ? 'max-w-7xl' : 'max-w-6xl'}`}>
         <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
         {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('list')} />}
         {tab === 'calendar' && <Calendar />}

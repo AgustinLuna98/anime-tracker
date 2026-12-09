@@ -1,4 +1,4 @@
-import type { MediaListStatus, MediaTitle, NextAiringEpisode } from '../anilist/types.ts';
+import type { MediaListStatus, MediaTitle, NextAiringEpisode, StreamingEpisode } from '../anilist/types.ts';
 
 /*
  * Tipos de la Etapa 3 (spec 2026-12-03-mejoras-design, §2, §3 y §7): búsqueda,
@@ -93,8 +93,16 @@ export interface AiringItem {
     id: number;
     title: MediaTitle;
     format: string | null;
+    episodes?: number | null;
     isAdult: boolean;
     coverImage: { large: string | null; color: string | null } | null;
+    bannerImage?: string | null;
+    /** Sinopsis saneada (ver sanitizeSynopsis). */
+    synopsis?: string;
+    genres?: string[];
+    averageScore?: number | null;
+    studios?: string[];
+    streamingEpisodes?: StreamingEpisode[];
     siteUrl: string | null;
     mediaListEntry: ListEntryState | null;
     externalLinks: ExternalLink[];

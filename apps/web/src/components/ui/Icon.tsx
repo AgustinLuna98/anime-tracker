@@ -3,6 +3,9 @@ const paths = {
   calendar: 'M3 8h18 M7 3v4m10-4v4 M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2z M7 12h2m3 0h2m-7 4h2',
   discover: 'M21 12a9 9 0 11-18 0 9 9 0 0118 0z M16 8l-2.6 5.4L8 16l2.6-5.4z',
   list: 'M5 4h14v17l-7-4-7 4z',
+  bookmark: 'M6 4h12a1 1 0 011 1v16l-7-4-7 4V5a1 1 0 011-1z',
+  filter: 'M4 6h16 M7 12h10 M10 18h4',
+  star: 'M12 3.5l2.7 5.5 6 .9-4.35 4.2 1 6L12 17.3 6.65 20.1l1-6L3.3 9.9l6-.9z',
   down: 'm7 10 5 5 5-5',
   left: 'm15 18-6-6 6-6',
   right: 'm9 18 6-6-6-6',
@@ -19,7 +22,27 @@ const paths = {
 };
 export type IconName = keyof typeof paths;
 
-export default function Icon({ name, className = 'size-5' }: { name: IconName; className?: string }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
-    strokeLinecap="round" strokeLinejoin="round" className={className}><path d={paths[name]} /></svg>;
+export default function Icon({
+  name,
+  className = 'size-5',
+  filled = false,
+}: {
+  name: IconName;
+  className?: string;
+  filled?: boolean;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d={paths[name]} />
+    </svg>
+  );
 }

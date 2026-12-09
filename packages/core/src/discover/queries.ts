@@ -116,8 +116,15 @@ export const AIRING_SCHEDULE_QUERY = /* GraphQL */ `
           id
           title { romaji english native userPreferred }
           format
+          episodes
           isAdult
           coverImage { large color }
+          bannerImage
+          description(asHtml: true)
+          genres
+          averageScore
+          studios(isMain: true) { nodes { name } }
+          streamingEpisodes { title thumbnail url site }
           siteUrl
           mediaListEntry { status progress }
           externalLinks { ${LINK_FIELDS} }
