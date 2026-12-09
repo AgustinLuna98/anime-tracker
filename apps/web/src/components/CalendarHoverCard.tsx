@@ -1,5 +1,5 @@
-import { displayTitle, type AiringItem, type ListEntryState } from '@anime-tracker/core';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { anilistImage, displayTitle, type AiringItem, type ListEntryState } from '@anime-tracker/core';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   computeHoverCardPosition,
@@ -8,7 +8,6 @@ import {
   type HoverCardRect,
 } from '../calendar.ts';
 import { formatLabel } from '../discover.ts';
-import { providerLink } from '../providerLink.ts';
 import Icon from './ui/Icon.tsx';
 
 const PROGRESS_TONE = {
@@ -26,13 +25,23 @@ export default function CalendarHoverCard({
   item,
   entry,
   anchorRect,
+  onPointerEnter,
+  onPointerLeave,
 }: {
   id: string;
   item: AiringItem;
   entry: ListEntryState | null;
   anchorRect: HoverCardRect;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [item.id, item.media.coverImage?.large]);
+
   const [pos, setPos] = useState(() =>
     computeHoverCardPosition(
       anchorRect,
@@ -59,7 +68,7 @@ export default function CalendarHoverCard({
 
   const title = displayTitle(item.media);
   const nativeTitle = item.media.title.native?.trim() || null;
-  const cover = providerLink(item.media.coverImage?.large)?.href ?? null;
+  const cover = coverFailed ? null : anilistImage(item.media.coverImage?.large);
   const format = formatLabel(item.media.format);
   const studio = item.media.studios?.[0] ?? null;
   const genres = (item.media.genres ?? []).slice(0, 4);
@@ -81,12 +90,23 @@ export default function CalendarHoverCard({
       data-testid="calendar-hover-card"
       data-side={pos.side}
       style={{ top: pos.top, left: pos.left, width: CARD_WIDTH }}
-      className="pointer-events-none fixed z-40 overflow-hidden rounded-2xl border border-surface-3 bg-surface/98 p-3.5 shadow-2xl shadow-black/70 backdrop-blur-md"
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onMouseEnter={onPointerEnter}
+      onMouseLeave={onPointerLeave}
+      className="fixed z-40 overflow-hidden rounded-2xl border border-surface-3 bg-surface/98 p-3.5 shadow-2xl shadow-black/70 backdrop-blur-md"
     >
       <div className="flex gap-3">
         <div className="relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-lg border border-line bg-surface-2">
           {cover ? (
-            <img src={cover} alt="" className="h-full w-full object-cover" />
+            <img
+              src={cover}
+              alt=""
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => setCoverFailed(true)}
+              className="h-full w-full object-cover"
+            />
           ) : (
             <Icon name="watching" className="absolute inset-0 m-auto size-6 text-muted" />
           )}

@@ -1,6 +1,8 @@
 import {
   ARGENTINA_TZ,
+  anilistImage,
   fetchAiringSchedules,
+  streamingThumbnailImage,
   type AiringItem,
   type ExternalLink,
   type ListEntryState,
@@ -17,9 +19,13 @@ export const CALENDAR_TZ = ARGENTINA_TZ;
 export const SEASON_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 export const FOLLOWING_STALE_MS = 5 * 60 * 1000;
 
-export const SEASON_CACHE_PREFIX = 'anime-tracker.calendar.season.v2.';
-const LEGACY_SEASON_CACHE_PREFIX = 'anime-tracker.calendar.season.v1.';
-const MAX_CACHED_WEEKS = 4;
+export const SEASON_CACHE_PREFIX = 'anime-tracker.calendar.season.v3.';
+const LEGACY_SEASON_CACHE_PREFIXES = [
+  'anime-tracker.calendar.season.v1.',
+  'anime-tracker.calendar.season.v2.',
+] as const;
+export const MAX_CACHED_WEEKS = 2;
+export const MAX_CACHED_SYNOPSIS_CHARS = 320;
 
 export const HOVER_OPEN_DELAY_MS = 300;
 export const HOVER_CLOSE_DELAY_MS = 120;
@@ -73,11 +79,16 @@ function isValidExternalLink(value: unknown): value is ExternalLink {
 
 function isValidStreamingEpisode(value: unknown): value is StreamingEpisode {
   if (!isPlainObject(value)) return false;
-  if (!isNullableString(value.title) || !isNullableString(value.thumbnail) || !isNullableString(value.url) || !isNullableString(value.site)) {
+  if (
+    !isNullableString(value.title) ||
+    !isNullableString(value.thumbnail) ||
+    !isNullableString(value.url) ||
+    !isNullableString(value.site)
+  ) {
     return false;
   }
-  if (value.thumbnail !== null && !providerLink(value.thumbnail)) return false;
-  if (value.url !== null && !providerLink(value.url)) return false;
+  if (value.thumbnail !== null && !streamingThumbnailImage(value.thumbnail)) return false;
+  if (value.url !== null && !streamingThumbnailImage(value.url)) return false;
   return true;
 }
 
@@ -108,11 +119,11 @@ function isValidAiringItem(value: unknown): value is AiringItem {
   if (media.coverImage !== null) {
     if (!isPlainObject(media.coverImage)) return false;
     if (!isNullableString(media.coverImage.large) || !isNullableString(media.coverImage.color)) return false;
-    if (media.coverImage.large !== null && !providerLink(media.coverImage.large)) return false;
+    if (media.coverImage.large !== null && !anilistImage(media.coverImage.large)) return false;
   }
 
   if (media.bannerImage !== undefined && media.bannerImage !== null) {
-    if (typeof media.bannerImage !== 'string' || !providerLink(media.bannerImage)) return false;
+    if (typeof media.bannerImage !== 'string' || !anilistImage(media.bannerImage)) return false;
   }
   if (media.synopsis !== undefined && typeof media.synopsis !== 'string') return false;
   if (media.genres !== undefined && (!Array.isArray(media.genres) || !media.genres.every((g) => typeof g === 'string'))) {
@@ -171,12 +182,72 @@ export function clearSeasonCache(): void {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith(SEASON_CACHE_PREFIX) || k.startsWith(LEGACY_SEASON_CACHE_PREFIX))) keys.push(k);
+      if (
+        k &&
+        (k.startsWith(SEASON_CACHE_PREFIX) || LEGACY_SEASON_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix)))
+      ) {
+        keys.push(k);
+      }
     }
     for (const k of keys) localStorage.removeItem(k);
   } catch {
     /* sin almacenamiento disponible */
   }
+}
+
+/**
+ * Compacta un `AiringItem` antes de guardarlo en localStorage: conserva solo la
+ * miniatura ganadora (de host permitido), recorta la sinopsis en texto plano,
+ * limita géneros/estudio y omite `externalLinks` que el calendario no usa.
+ */
+export function compactAiringItem(item: AiringItem): AiringItem {
+  const chosenThumb = pickEpisodeThumbnail(item);
+  const compactStreams: StreamingEpisode[] =
+    chosenThumb?.kind === 'episode'
+      ? [{ title: `Episode ${item.episode}`, thumbnail: chosenThumb.src, url: null, site: null }]
+      : [];
+
+  const plainSynopsis = synopsisPlainText(item.media.synopsis);
+  const trimmedSynopsis =
+    plainSynopsis.length > MAX_CACHED_SYNOPSIS_CHARS
+      ? `${plainSynopsis.slice(0, MAX_CACHED_SYNOPSIS_CHARS - 1).trimEnd()}…`
+      : plainSynopsis;
+
+  const coverLarge = anilistImage(item.media.coverImage?.large);
+  const banner = anilistImage(item.media.bannerImage);
+  const safeSiteUrl = item.media.siteUrl && providerLink(item.media.siteUrl, 'anilist') ? item.media.siteUrl : null;
+
+  return {
+    id: item.id,
+    episode: item.episode,
+    airingAt: item.airingAt,
+    media: {
+      id: item.media.id,
+      title: {
+        romaji: item.media.title.romaji,
+        english: item.media.title.english,
+        native: item.media.title.native,
+        userPreferred: item.media.title.userPreferred,
+      },
+      format: item.media.format,
+      episodes: item.media.episodes ?? null,
+      isAdult: item.media.isAdult,
+      coverImage: coverLarge || item.media.coverImage?.color
+        ? { large: coverLarge, color: item.media.coverImage?.color ?? null }
+        : null,
+      bannerImage: banner,
+      synopsis: trimmedSynopsis,
+      genres: (item.media.genres ?? []).slice(0, 4),
+      averageScore: item.media.averageScore ?? null,
+      studios: (item.media.studios ?? []).slice(0, 1),
+      streamingEpisodes: compactStreams,
+      siteUrl: safeSiteUrl,
+      mediaListEntry: item.media.mediaListEntry
+        ? { status: item.media.mediaListEntry.status, progress: item.media.mediaListEntry.progress }
+        : null,
+      externalLinks: [],
+    },
+  };
 }
 
 export function readSeasonCache(userId: number, weekKey: string, now = Date.now()): CalendarWeekResult | null {
@@ -195,13 +266,32 @@ export function writeSeasonCache(
 ): void {
   if (!ISO_DATE_KEY.test(weekKey)) return;
   try {
+    const key = seasonCacheKey(userId);
     const map = readSeasonMap(userId);
-    map[weekKey] = { at: now, items: data.items, truncated: data.truncated };
-    const pruned = Object.entries(map)
+    map[weekKey] = {
+      at: now,
+      items: data.items.map(compactAiringItem),
+      truncated: data.truncated,
+    };
+    const candidates = Object.entries(map)
       .filter(([, entry]) => now - entry.at < SEASON_CACHE_TTL_MS)
       .sort((a, b) => b[1].at - a[1].at)
       .slice(0, MAX_CACHED_WEEKS);
-    localStorage.setItem(seasonCacheKey(userId), JSON.stringify(Object.fromEntries(pruned)));
+
+    while (candidates.length > 0) {
+      try {
+        localStorage.setItem(key, JSON.stringify(Object.fromEntries(candidates)));
+        return;
+      } catch {
+        // Ante QuotaExceededError, desalojamos la semana más vieja y reintentamos.
+        candidates.pop();
+      }
+    }
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* sin almacenamiento disponible */
+    }
   } catch {
     /* sin almacenamiento disponible */
   }
@@ -296,12 +386,6 @@ export function japanAiringText(airingAt: number, nowMs: number): string {
 
 // ---------------------------------------------------------------- miniaturas, temporada, marcas
 
-function safeHttpsImage(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const parsed = providerLink(url);
-  return parsed ? parsed.href : null;
-}
-
 /** Extrae el número de episodio desde el título de `streamingEpisodes` de AniList. */
 export function extractEpisodeNumberFromTitle(title: string | null | undefined): number | null {
   if (!title) return null;
@@ -320,40 +404,52 @@ export interface EpisodeThumbnail {
 }
 
 /**
- * Orden de prioridad de la miniatura 16:9:
- * 1. `streamingEpisodes` del episodio correspondiente; si no, el más reciente disponible.
- * 2. `bannerImage`.
- * 3. `coverImage.large` (se recorta en 16:9 con desenfoque de fondo).
+ * Devuelve la cadena ordenada de respaldos válidos para la miniatura 16:9:
+ * 1. `streamingEpisodes` del episodio correspondiente (o el más reciente), solo de CDN permitido.
+ * 2. `bannerImage` de AniList.
+ * 3. `coverImage.large` de AniList (se recorta en 16:9 con desenfoque de fondo).
  */
-export function pickEpisodeThumbnail(item: AiringItem): EpisodeThumbnail | null {
+export function episodeThumbnailChain(item: AiringItem): EpisodeThumbnail[] {
+  const out: EpisodeThumbnail[] = [];
+  const seen = new Set<string>();
+  const push = (src: string | null, kind: EpisodeThumbnail['kind']) => {
+    if (!src || seen.has(src)) return;
+    seen.add(src);
+    out.push({ src, kind });
+  };
+
   const streams = (item.media.streamingEpisodes ?? [])
     .map((ep, index) => ({
       index,
       num: extractEpisodeNumberFromTitle(ep.title),
-      src: safeHttpsImage(ep.thumbnail),
+      src: streamingThumbnailImage(ep.thumbnail),
     }))
     .filter((ep): ep is { index: number; num: number | null; src: string } => ep.src !== null);
 
   if (streams.length > 0) {
     const exact = streams.find((ep) => ep.num === item.episode);
-    if (exact) return { src: exact.src, kind: 'episode' };
-
-    const numbered = streams.filter((ep): ep is { index: number; num: number; src: string } => ep.num !== null);
-    if (numbered.length > 0) {
-      const upToCurrent = numbered.filter((ep) => ep.num <= item.episode).sort((a, b) => b.num - a.num);
-      const best = upToCurrent[0] ?? [...numbered].sort((a, b) => b.num - a.num)[0]!;
-      return { src: best.src, kind: 'episode' };
+    if (exact) {
+      push(exact.src, 'episode');
+    } else {
+      const numbered = streams.filter((ep): ep is { index: number; num: number; src: string } => ep.num !== null);
+      if (numbered.length > 0) {
+        const upToCurrent = numbered.filter((ep) => ep.num <= item.episode).sort((a, b) => b.num - a.num);
+        const best = upToCurrent[0] ?? [...numbered].sort((a, b) => b.num - a.num)[0]!;
+        push(best.src, 'episode');
+      } else {
+        push(streams[streams.length - 1]!.src, 'episode');
+      }
     }
-    return { src: streams[streams.length - 1]!.src, kind: 'episode' };
   }
 
-  const banner = safeHttpsImage(item.media.bannerImage);
-  if (banner) return { src: banner, kind: 'banner' };
+  push(anilistImage(item.media.bannerImage), 'banner');
+  push(anilistImage(item.media.coverImage?.large), 'cover');
+  return out;
+}
 
-  const cover = safeHttpsImage(item.media.coverImage?.large);
-  if (cover) return { src: cover, kind: 'cover' };
-
-  return null;
+/** Primera miniatura válida de la cadena de respaldo 16:9. */
+export function pickEpisodeThumbnail(item: AiringItem): EpisodeThumbnail | null {
+  return episodeThumbnailChain(item)[0] ?? null;
 }
 
 /** Detecta el número de temporada a partir de los títulos de AniList (p. ej. "Season 2", "2nd Season", "S2"). */
@@ -465,18 +561,33 @@ const ENTITY_MAP = new Map<string, string>([
   ['&lt;', '<'],
   ['&gt;', '>'],
   ['&quot;', '"'],
-  ['&#39;', "'"],
   ['&apos;', "'"],
   ['&nbsp;', ' '],
+  ['&mdash;', '—'],
+  ['&ndash;', '–'],
+  ['&hellip;', '…'],
+  ['&lsquo;', '‘'],
+  ['&rsquo;', '’'],
+  ['&ldquo;', '“'],
+  ['&rdquo;', '”'],
 ]);
 
-/** Convierte la sinopsis saneada a texto plano limpio (sin usar dangerouslySetInnerHTML). */
+function decodeNumericEntity(match: string, hex: string | undefined, dec: string | undefined): string {
+  const code = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec ?? '', 10);
+  if (!Number.isInteger(code) || code < 0x20 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+    return match;
+  }
+  return String.fromCodePoint(code);
+}
+
+/** Convierte la sinopsis saneada a texto plano limpio decodificando entidades nombradas y numéricas. */
 export function synopsisPlainText(synopsis: string | null | undefined): string {
   if (!synopsis) return '';
   return synopsis
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<[^>]+>/g, '')
-    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp);/g, (m) => ENTITY_MAP.get(m) ?? m)
+    .replace(/&#(?:x([0-9a-fA-F]{1,6})|(\d{1,7}));/g, decodeNumericEntity)
+    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|mdash|ndash|hellip|lsquo|rsquo|ldquo|rdquo);/g, (m) => ENTITY_MAP.get(m) ?? m)
     .replace(/\s+/g, ' ')
     .trim();
 }

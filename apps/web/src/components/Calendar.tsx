@@ -8,7 +8,7 @@ import {
   type ListEntryState,
 } from '@anime-tracker/core';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   CALENDAR_TZ,
   FOLLOWING_STALE_MS,
@@ -16,6 +16,7 @@ import {
   HOVER_OPEN_DELAY_MS,
   SEASON_CACHE_TTL_MS,
   episodeReleaseMark,
+  episodeThumbnailChain,
   formatDayLabel,
   formatEpisodeCode,
   formatWeekRangeLabel,
@@ -23,10 +24,10 @@ import {
   listProgressSummary,
   loadFollowingWeek,
   loadSeasonWeek,
-  pickEpisodeThumbnail,
   type CalendarScope,
   type EpisodeThumbnail,
   type HoverCardRect,
+  type ReleaseMark,
 } from '../calendar.ts';
 import { animeHref } from '../hashRoute.ts';
 import { useSession } from '../session.tsx';
@@ -39,10 +40,31 @@ import Icon from './ui/Icon.tsx';
 
 type ScheduledItem = AiringItem & { localTime: string };
 
+interface PreparedItem {
+  item: ScheduledItem;
+  title: string;
+  thumbChain: EpisodeThumbnail[];
+  mark: ReleaseMark | null;
+  epCode: string;
+  entry: ListEntryState | null;
+  inList: boolean;
+}
+
+interface PreparedDay {
+  date: string;
+  weekday: number;
+  items: PreparedItem[];
+}
+
 interface ActiveHover {
   item: ScheduledItem;
+  el: HTMLElement;
   rect: HoverCardRect;
+  source: 'hover' | 'focus';
+  openedAt: number;
 }
+
+const FOCUS_SCROLL_GRACE_MS = 450;
 
 const SCOPE_LABELS: Record<CalendarScope, string> = {
   following: 'Lo que sigo',
@@ -52,6 +74,12 @@ const SCOPE_LABELS: Record<CalendarScope, string> = {
 function readRect(el: HTMLElement): HoverCardRect {
   const r = el.getBoundingClientRect();
   return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+}
+
+function supportsHoverDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+  if (window.matchMedia('(hover: none)').matches || window.matchMedia('(pointer: coarse)').matches) return false;
+  return true;
 }
 
 export default function Calendar({ now }: { now?: Date }) {
@@ -67,9 +95,14 @@ export default function Calendar({ now }: { now?: Date }) {
   const [activeHover, setActiveHover] = useState<ActiveHover | null>(null);
 
   const filterRef = useRef<HTMLDivElement>(null);
+  const filterBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileTabRefs = useRef(new Map<string, HTMLButtonElement>());
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recentPointerDownRef = useRef(false);
+  const pointerDownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverCardId = useId();
+  const filterMenuId = useId();
 
   const todayKey = useMemo(() => localDateKey(anchor.getTime(), CALENDAR_TZ), [anchor]);
   const week = useMemo(() => weekRange(anchor, CALENDAR_TZ, offsetWeeks), [anchor, offsetWeeks]);
@@ -117,14 +150,29 @@ export default function Calendar({ now }: { now?: Date }) {
   const activeError = scope === 'following' ? (watching.error ?? followingQuery.error) : seasonQuery.error;
   const hasError = scope === 'following' ? watching.isError || followingQuery.isError : seasonQuery.isError;
 
-  const groupedDays = useMemo(
-    () => groupScheduleByDay(activeQuery.data?.items ?? [], CALENDAR_TZ, week.days),
-    [activeQuery.data?.items, week.days],
-  );
+  const preparedDays: PreparedDay[] = useMemo(() => {
+    const grouped = groupScheduleByDay(activeQuery.data?.items ?? [], CALENDAR_TZ, week.days);
+    return grouped.map((day) => ({
+      date: day.date,
+      weekday: day.weekday,
+      items: day.items.map((item) => {
+        const entry = listEntryFor(item, watchingMap);
+        return {
+          item,
+          title: displayTitle(item.media),
+          thumbChain: episodeThumbnailChain(item),
+          mark: episodeReleaseMark(item),
+          epCode: formatEpisodeCode(item),
+          entry,
+          inList: entry !== null,
+        };
+      }),
+    }));
+  }, [activeQuery.data?.items, week.days, watchingMap]);
 
   const defaultMobileDay = week.days.includes(todayKey) ? todayKey : (week.days[0] ?? '');
   const activeMobileDay = mobileDay && week.days.includes(mobileDay) ? mobileDay : defaultMobileDay;
-  const selectedMobileGroup = groupedDays.find((d) => d.date === activeMobileDay) ?? groupedDays[0] ?? null;
+  const selectedMobileGroup = preparedDays.find((d) => d.date === activeMobileDay) ?? preparedDays[0] ?? null;
 
   const clearHoverTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -142,20 +190,40 @@ export default function Calendar({ now }: { now?: Date }) {
     setActiveHover(null);
   }, [clearHoverTimers]);
 
-  const scheduleHoverOpen = useCallback(
-    (item: ScheduledItem, el: HTMLElement) => {
+  const cancelHoverClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const handleCardPointerDown = useCallback(() => {
+    recentPointerDownRef.current = true;
+    if (pointerDownTimerRef.current !== null) clearTimeout(pointerDownTimerRef.current);
+    pointerDownTimerRef.current = setTimeout(() => {
+      recentPointerDownRef.current = false;
+      pointerDownTimerRef.current = null;
+    }, 400);
+    dismissHover();
+  }, [dismissHover]);
+
+  const handleCardHoverStart = useCallback(
+    (item: ScheduledItem, el: HTMLElement, pointerType?: string) => {
+      if (!supportsHoverDevice()) return;
+      if (pointerType && pointerType !== 'mouse') return;
       clearHoverTimers();
       openTimerRef.current = setTimeout(() => {
-        setActiveHover({ item, rect: readRect(el) });
+        setActiveHover({ item, el, rect: readRect(el), source: 'hover', openedAt: Date.now() });
       }, HOVER_OPEN_DELAY_MS);
     },
     [clearHoverTimers],
   );
 
-  const openHoverImmediate = useCallback(
+  const handleCardFocus = useCallback(
     (item: ScheduledItem, el: HTMLElement) => {
+      if (!supportsHoverDevice() || recentPointerDownRef.current) return;
       clearHoverTimers();
-      setActiveHover({ item, rect: readRect(el) });
+      setActiveHover({ item, el, rect: readRect(el), source: 'focus', openedAt: Date.now() });
     },
     [clearHoverTimers],
   );
@@ -171,25 +239,49 @@ export default function Calendar({ now }: { now?: Date }) {
     }, HOVER_CLOSE_DELAY_MS);
   }, []);
 
-  useEffect(() => clearHoverTimers, [clearHoverTimers]);
+  useEffect(() => {
+    const onKeyDown = () => {
+      recentPointerDownRef.current = false;
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      clearHoverTimers();
+      if (pointerDownTimerRef.current !== null) clearTimeout(pointerDownTimerRef.current);
+    };
+  }, [clearHoverTimers]);
 
   useEffect(() => {
     dismissHover();
   }, [offsetWeeks, scope, dismissHover]);
 
   useEffect(() => {
+    const el = mobileTabRefs.current.get(activeMobileDay);
+    el?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+  }, [activeMobileDay, weekKey, isLoading]);
+
+  useEffect(() => {
     if (!activeHover) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dismissHover();
     };
-    const onScrollOrResize = () => dismissHover();
+    const onScroll = () => {
+      if (activeHover.source === 'focus' && Date.now() - activeHover.openedAt < FOCUS_SCROLL_GRACE_MS) {
+        if (activeHover.el.isConnected) {
+          setActiveHover((prev) => (prev ? { ...prev, rect: readRect(prev.el) } : null));
+        }
+        return;
+      }
+      dismissHover();
+    };
+    const onResize = () => dismissHover();
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('scroll', onScrollOrResize, true);
-    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('scroll', onScrollOrResize, true);
-      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
     };
   }, [activeHover, dismissHover]);
 
@@ -201,7 +293,10 @@ export default function Calendar({ now }: { now?: Date }) {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFilterOpen(false);
+      if (e.key === 'Escape') {
+        setFilterOpen(false);
+        filterBtnRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -224,9 +319,26 @@ export default function Calendar({ now }: { now?: Date }) {
   const selectScope = (next: CalendarScope) => {
     setScope(next);
     setFilterOpen(false);
+    filterBtnRef.current?.focus();
+  };
+
+  const handleMobileTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = preparedDays.length;
+    if (count === 0) return;
+    let nextIndex: number | null = null;
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + count) % count;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = count - 1;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const targetDay = preparedDays[nextIndex]!.date;
+    setMobileDay(targetDay);
+    mobileTabRefs.current.get(targetDay)?.focus();
   };
 
   const activeHoverEntry = activeHover ? listEntryFor(activeHover.item, watchingMap) : null;
+  const activeHoverId = activeHover?.item.id ?? null;
 
   return (
     <div className="space-y-5">
@@ -234,9 +346,11 @@ export default function Calendar({ now }: { now?: Date }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div ref={filterRef} className="relative">
           <button
+            ref={filterBtnRef}
             type="button"
             aria-haspopup="menu"
             aria-expanded={filterOpen}
+            aria-controls={filterOpen ? filterMenuId : undefined}
             onClick={() => setFilterOpen((o) => !o)}
             className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm font-semibold text-text transition hover:border-surface-3 hover:bg-surface-2"
           >
@@ -249,6 +363,7 @@ export default function Calendar({ now }: { now?: Date }) {
 
           {filterOpen && (
             <div
+              id={filterMenuId}
               role="menu"
               aria-label="Filtrar calendario"
               className="absolute left-0 z-30 mt-2 w-64 rounded-2xl border border-surface-3 bg-surface p-1.5 shadow-2xl shadow-black/60"
@@ -363,11 +478,8 @@ export default function Calendar({ now }: { now?: Date }) {
           )}
 
           {/* ESCRITORIO: grilla de 7 columnas lunes a domingo */}
-          <div
-            data-testid="calendar-desktop-grid"
-            className="hidden md:grid md:grid-cols-7 md:gap-3"
-          >
-            {groupedDays.map((day) => {
+          <div data-testid="calendar-desktop-grid" className="hidden md:grid md:grid-cols-7 md:gap-3">
+            {preparedDays.map((day) => {
               const label = formatDayLabel(day.date, day.weekday);
               const isToday = day.date === todayKey;
               return (
@@ -377,11 +489,7 @@ export default function Calendar({ now }: { now?: Date }) {
                   data-today={isToday ? 'true' : undefined}
                   className="flex min-w-0 flex-col"
                 >
-                  <header
-                    className={`mb-3 border-b-2 pb-2.5 ${
-                      isToday ? 'border-accent' : 'border-line'
-                    }`}
-                  >
+                  <header className={`mb-3 border-b-2 pb-2.5 ${isToday ? 'border-accent' : 'border-line'}`}>
                     <div className="flex items-center justify-between gap-1">
                       <h2
                         className={`font-display text-xs font-bold tracking-wider uppercase ${
@@ -403,23 +511,19 @@ export default function Calendar({ now }: { now?: Date }) {
                     <p className="py-2 text-xs text-muted/80">Sin episodios</p>
                   ) : (
                     <ul className="space-y-4">
-                      {day.items.map((item) => {
-                        const entry = listEntryFor(item, watchingMap);
-                        const isHovered = activeHover?.item.id === item.id;
-                        return (
-                          <li key={item.id}>
-                            <DesktopEpisodeCard
-                              item={item}
-                              inList={entry !== null}
-                              describedBy={isHovered ? hoverCardId : undefined}
-                              onMouseEnter={(el) => scheduleHoverOpen(item, el)}
-                              onMouseLeave={scheduleHoverClose}
-                              onFocus={(el) => openHoverImmediate(item, el)}
-                              onBlur={dismissHover}
-                            />
-                          </li>
-                        );
-                      })}
+                      {day.items.map((prepared) => (
+                        <li key={prepared.item.id}>
+                          <DesktopEpisodeCard
+                            prepared={prepared}
+                            describedBy={activeHoverId === prepared.item.id ? hoverCardId : undefined}
+                            onHoverStart={handleCardHoverStart}
+                            onHoverEnd={scheduleHoverClose}
+                            onFocusCard={handleCardFocus}
+                            onBlurCard={dismissHover}
+                            onPointerDownCard={handleCardPointerDown}
+                          />
+                        </li>
+                      ))}
                     </ul>
                   )}
                 </section>
@@ -434,18 +538,26 @@ export default function Calendar({ now }: { now?: Date }) {
               aria-label="Días de la semana"
               className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {groupedDays.map((day) => {
+              {preparedDays.map((day, idx) => {
                 const label = formatDayLabel(day.date, day.weekday);
                 const isToday = day.date === todayKey;
                 const isSelected = day.date === activeMobileDay;
                 return (
                   <button
                     key={day.date}
+                    ref={(el) => {
+                      if (el) mobileTabRefs.current.set(day.date, el);
+                      else mobileTabRefs.current.delete(day.date);
+                    }}
+                    id={`cal-tab-${day.date}`}
                     type="button"
                     role="tab"
+                    tabIndex={isSelected ? 0 : -1}
                     aria-selected={isSelected}
+                    aria-controls={`cal-panel-${day.date}`}
                     data-today={isToday ? 'true' : undefined}
                     onClick={() => setMobileDay(day.date)}
+                    onKeyDown={(e) => handleMobileTabKeyDown(e, idx)}
                     className={`flex min-w-[3.4rem] shrink-0 flex-col items-center rounded-xl border px-2.5 py-2 text-center transition ${
                       isSelected
                         ? 'border-accent bg-accent/15 text-text'
@@ -458,11 +570,7 @@ export default function Calendar({ now }: { now?: Date }) {
                     <span className="mt-0.5 font-display text-sm font-bold tabular-nums">{label.dayNum}</span>
                     <span
                       className={`mt-1 h-1.5 w-1.5 rounded-full ${
-                        day.items.length > 0
-                          ? isSelected
-                            ? 'bg-accent'
-                            : 'bg-accent-2'
-                          : 'bg-transparent'
+                        day.items.length > 0 ? (isSelected ? 'bg-accent' : 'bg-accent-2') : 'bg-transparent'
                       }`}
                     />
                   </button>
@@ -472,8 +580,9 @@ export default function Calendar({ now }: { now?: Date }) {
 
             {selectedMobileGroup && (
               <section
+                id={`cal-panel-${selectedMobileGroup.date}`}
                 role="tabpanel"
-                aria-label={formatDayLabel(selectedMobileGroup.date, selectedMobileGroup.weekday).heading}
+                aria-labelledby={`cal-tab-${selectedMobileGroup.date}`}
                 className="space-y-2.5"
               >
                 <div className="flex items-center justify-between">
@@ -493,9 +602,9 @@ export default function Calendar({ now }: { now?: Date }) {
                   </p>
                 ) : (
                   <ul className="space-y-2.5">
-                    {selectedMobileGroup.items.map((item) => (
-                      <li key={item.id}>
-                        <MobileEpisodeCard item={item} entry={listEntryFor(item, watchingMap)} />
+                    {selectedMobileGroup.items.map((prepared) => (
+                      <li key={prepared.item.id}>
+                        <MobileEpisodeCard prepared={prepared} />
                       </li>
                     ))}
                   </ul>
@@ -512,6 +621,8 @@ export default function Calendar({ now }: { now?: Date }) {
           item={activeHover.item}
           entry={activeHoverEntry}
           anchorRect={activeHover.rect}
+          onPointerEnter={cancelHoverClose}
+          onPointerLeave={scheduleHoverClose}
         />
       )}
     </div>
@@ -519,12 +630,23 @@ export default function Calendar({ now }: { now?: Date }) {
 }
 
 function EpisodeThumbnailBox({
-  thumb,
+  itemId,
+  chain,
   className,
 }: {
-  thumb: EpisodeThumbnail | null;
+  itemId: number;
+  chain: EpisodeThumbnail[];
   className: string;
 }) {
+  const [fallbackIndex, setFallbackIndex] = useState(0);
+
+  useEffect(() => {
+    setFallbackIndex(0);
+  }, [itemId, chain]);
+
+  const thumb = chain[fallbackIndex] ?? null;
+  const advanceFallback = () => setFallbackIndex((i) => i + 1);
+
   return (
     <div className={`relative aspect-video overflow-hidden rounded-lg border border-line bg-surface-2 ${className}`}>
       {thumb ? (
@@ -535,12 +657,17 @@ function EpisodeThumbnailBox({
               alt=""
               aria-hidden="true"
               loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
               className="absolute inset-0 h-full w-full scale-110 object-cover blur-md brightness-50"
             />
             <img
               src={thumb.src}
               alt=""
               loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={advanceFallback}
               className="relative z-10 mx-auto h-full w-auto object-contain"
             />
           </>
@@ -549,6 +676,9 @@ function EpisodeThumbnailBox({
             src={thumb.src}
             alt=""
             loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={advanceFallback}
             className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
           />
         )
@@ -559,57 +689,55 @@ function EpisodeThumbnailBox({
   );
 }
 
-function DesktopEpisodeCard({
-  item,
-  inList,
+const DesktopEpisodeCard = memo(function DesktopEpisodeCard({
+  prepared,
   describedBy,
-  onMouseEnter,
-  onMouseLeave,
-  onFocus,
-  onBlur,
+  onHoverStart,
+  onHoverEnd,
+  onFocusCard,
+  onBlurCard,
+  onPointerDownCard,
 }: {
-  item: ScheduledItem;
-  inList: boolean;
+  prepared: PreparedItem;
   describedBy?: string;
-  onMouseEnter: (el: HTMLElement) => void;
-  onMouseLeave: () => void;
-  onFocus: (el: HTMLElement) => void;
-  onBlur: () => void;
+  onHoverStart: (item: ScheduledItem, el: HTMLElement, pointerType?: string) => void;
+  onHoverEnd: () => void;
+  onFocusCard: (item: ScheduledItem, el: HTMLElement) => void;
+  onBlurCard: () => void;
+  onPointerDownCard: () => void;
 }) {
-  const title = displayTitle(item.media);
-  const thumb = pickEpisodeThumbnail(item);
-  const mark = episodeReleaseMark(item);
-  const epCode = formatEpisodeCode(item);
+  const { item, title, thumbChain, mark, epCode, inList } = prepared;
 
   return (
     <a
       href={animeHref(item.media.id)}
       aria-describedby={describedBy}
-      onMouseEnter={(e) => onMouseEnter(e.currentTarget)}
-      onMouseLeave={onMouseLeave}
-      onFocus={(e) => onFocus(e.currentTarget)}
-      onBlur={onBlur}
-      className="group block rounded-xl p-1 -m-1 transition hover:bg-surface/70 focus-visible:bg-surface/70"
+      onPointerDown={onPointerDownCard}
+      onPointerEnter={(e) => onHoverStart(item, e.currentTarget, e.pointerType)}
+      onPointerLeave={(e) => {
+        if (e.pointerType === 'mouse') onHoverEnd();
+      }}
+      onMouseEnter={(e) => onHoverStart(item, e.currentTarget, 'mouse')}
+      onMouseLeave={onHoverEnd}
+      onFocus={(e) => onFocusCard(item, e.currentTarget)}
+      onBlur={onBlurCard}
+      className="group -m-1 block rounded-xl p-1 transition hover:bg-surface/70 focus-visible:bg-surface/70"
     >
       <div className="relative">
         {mark && (
           <span
             className={`mb-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider uppercase ${
-              mark.kind === 'premiere'
-                ? 'bg-accent text-white'
-                : 'bg-accent-2 text-white'
+              mark.kind === 'premiere' ? 'bg-accent text-white' : 'bg-accent-2 text-white'
             }`}
           >
             {mark.label}
           </span>
         )}
-        <EpisodeThumbnailBox thumb={thumb} className="w-full" />
+        <EpisodeThumbnailBox itemId={item.id} chain={thumbChain} className="w-full" />
       </div>
 
       <div className="mt-2 space-y-1">
-        <time className="block font-display text-xs font-semibold text-accent tabular-nums">
-          {item.localTime}
-        </time>
+        <time className="block font-display text-xs font-semibold text-accent tabular-nums">{item.localTime}</time>
 
         <h3
           className="line-clamp-2 min-h-6 font-display text-sm leading-5 font-semibold text-text transition-colors group-hover:text-accent"
@@ -621,6 +749,7 @@ function DesktopEpisodeCard({
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className="truncate text-xs text-muted tabular-nums">{epCode}</span>
           <span
+            role="img"
             aria-label={inList ? 'En tu lista' : 'No está en tu lista'}
             title={inList ? 'En tu lista' : 'No está en tu lista'}
             data-bookmarked={inList ? 'true' : 'false'}
@@ -632,20 +761,10 @@ function DesktopEpisodeCard({
       </div>
     </a>
   );
-}
+});
 
-function MobileEpisodeCard({
-  item,
-  entry,
-}: {
-  item: ScheduledItem;
-  entry: ListEntryState | null;
-}) {
-  const title = displayTitle(item.media);
-  const thumb = pickEpisodeThumbnail(item);
-  const mark = episodeReleaseMark(item);
-  const epCode = formatEpisodeCode(item);
-  const inList = entry !== null;
+const MobileEpisodeCard = memo(function MobileEpisodeCard({ prepared }: { prepared: PreparedItem }) {
+  const { item, title, thumbChain, mark, epCode, entry, inList } = prepared;
   const progress = listProgressSummary(entry);
 
   return (
@@ -654,13 +773,11 @@ function MobileEpisodeCard({
       className="group flex items-stretch gap-3 rounded-xl border border-line bg-surface p-2.5 transition active:bg-surface-2"
     >
       <div className="relative w-32 shrink-0 self-center">
-        <EpisodeThumbnailBox thumb={thumb} className="w-full" />
+        <EpisodeThumbnailBox itemId={item.id} chain={thumbChain} className="w-full" />
         {mark && (
           <span
             className={`absolute top-1.5 left-1.5 z-20 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider uppercase shadow ${
-              mark.kind === 'premiere'
-                ? 'bg-accent text-white'
-                : 'bg-accent-2 text-white'
+              mark.kind === 'premiere' ? 'bg-accent text-white' : 'bg-accent-2 text-white'
             }`}
           >
             {mark.label}
@@ -670,10 +787,9 @@ function MobileEpisodeCard({
 
       <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
         <div className="flex items-center justify-between gap-2">
-          <time className="font-display text-xs font-semibold text-accent tabular-nums">
-            {item.localTime}
-          </time>
+          <time className="font-display text-xs font-semibold text-accent tabular-nums">{item.localTime}</time>
           <span
+            role="img"
             aria-label={inList ? 'En tu lista' : 'No está en tu lista'}
             data-bookmarked={inList ? 'true' : 'false'}
             className={`shrink-0 ${inList ? 'text-accent' : 'text-muted/70'}`}
@@ -682,20 +798,16 @@ function MobileEpisodeCard({
           </span>
         </div>
 
-        <h3 className="line-clamp-2 min-h-6 font-display text-sm leading-6 font-semibold text-text">
-          {title}
-        </h3>
+        <h3 className="line-clamp-2 min-h-6 font-display text-sm leading-6 font-semibold text-text">{title}</h3>
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
           <span className="tabular-nums">{epCode}</span>
-          {progress && (
-            <span className="truncate text-[11px] text-accent/90">· {progress.progressText}</span>
-          )}
+          {progress && <span className="truncate text-[11px] text-accent/90">· {progress.progressText}</span>}
         </div>
       </div>
     </a>
   );
-}
+});
 
 function CalendarSkeleton({ scope }: { scope: CalendarScope }) {
   return (
