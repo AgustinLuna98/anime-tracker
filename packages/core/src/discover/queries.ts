@@ -13,7 +13,7 @@ export const CARD_FIELDS = /* GraphQL */ `
     episodes
     season
     seasonYear
-    coverImage { extraLarge large color }
+    coverImage { large color }
     averageScore
     genres
     isAdult
@@ -116,8 +116,15 @@ export const AIRING_SCHEDULE_QUERY = /* GraphQL */ `
           id
           title { romaji english native userPreferred }
           format
+          episodes
           isAdult
-          coverImage { large color }
+          coverImage { extraLarge large color }
+          bannerImage
+          description(asHtml: true)
+          genres
+          averageScore
+          studios(isMain: true) { nodes { name } }
+          streamingEpisodes { title thumbnail url site }
           siteUrl
           mediaListEntry { status progress }
           externalLinks { ${LINK_FIELDS} }

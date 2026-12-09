@@ -1,4 +1,5 @@
 import { anilistRequest, type RequestOptions } from '../anilist/client.ts';
+import type { StreamingEpisode } from '../anilist/types.ts';
 import { buildSeasonChain, currentSeason, sanitizeSynopsis, type SeasonChain } from './media.ts';
 import {
   AIRING_SCHEDULE_QUERY,
@@ -240,11 +241,25 @@ export async function fetchSeasonChain(detail: MediaDetail, token?: Token, opts:
 // ---------------------------------------------------------------- calendario y avisos
 
 type RawAiring = Omit<AiringItem, 'media'> & {
-  media: Omit<AiringItem['media'], 'externalLinks' | 'mediaListEntry'> & {
+  media: Omit<AiringItem['media'], 'externalLinks' | 'mediaListEntry' | 'studios' | 'synopsis' | 'streamingEpisodes'> & {
+    description?: string | null;
+    studios?: { nodes?: { name: string }[] | null } | null;
+    streamingEpisodes?: Partial<StreamingEpisode>[] | null;
     externalLinks?: Partial<ExternalLink>[] | null;
     mediaListEntry?: AiringItem['media']['mediaListEntry'];
   };
 };
+
+function toStreamingEpisodes(raw: Partial<StreamingEpisode>[] | null | undefined): StreamingEpisode[] {
+  return (raw ?? [])
+    .filter((ep): ep is Partial<StreamingEpisode> => !!ep && typeof ep === 'object')
+    .map((ep) => ({
+      title: typeof ep.title === 'string' ? ep.title : null,
+      thumbnail: httpsImage(ep.thumbnail),
+      url: httpsImage(ep.url),
+      site: typeof ep.site === 'string' ? ep.site : null,
+    }));
+}
 
 function toAiring(raw: RawAiring): AiringItem {
   return {
@@ -252,11 +267,21 @@ function toAiring(raw: RawAiring): AiringItem {
     episode: raw.episode,
     airingAt: raw.airingAt,
     media: {
-      ...raw.media,
+      id: raw.media.id,
+      title: raw.media.title,
+      format: raw.media.format ?? null,
+      episodes: typeof raw.media.episodes === 'number' ? raw.media.episodes : null,
       isAdult: raw.media.isAdult ?? false,
       coverImage: raw.media.coverImage
         ? { large: httpsImage(raw.media.coverImage.large), color: raw.media.coverImage.color ?? null }
         : null,
+      bannerImage: httpsImage(raw.media.bannerImage),
+      synopsis: sanitizeSynopsis(raw.media.description),
+      genres: (raw.media.genres ?? []).filter((g): g is string => typeof g === 'string' && g.length > 0),
+      averageScore: typeof raw.media.averageScore === 'number' ? raw.media.averageScore : null,
+      studios: (raw.media.studios?.nodes ?? []).map((s) => s.name).filter(Boolean),
+      streamingEpisodes: toStreamingEpisodes(raw.media.streamingEpisodes),
+      siteUrl: raw.media.siteUrl ?? null,
       mediaListEntry: raw.media.mediaListEntry ?? null,
       externalLinks: httpsOnly(toLinks(raw.media.externalLinks)),
     },

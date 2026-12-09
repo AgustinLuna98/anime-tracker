@@ -211,6 +211,43 @@ describe('fetchAiringSchedules', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('normaliza streamingEpisodes, bannerImage, sinopsis saneada y metadatos solo con imágenes https', async () => {
+    fetchMock.mockResolvedValueOnce(
+      ok({
+        Page: {
+          pageInfo: { hasNextPage: false },
+          airingSchedules: [
+            airing(1, 50, {
+              episodes: 12,
+              bannerImage: 'https://s4.anilist.co/banner.jpg',
+              description: '<b>Historia</b><script>alert(1)</script><br>Corta',
+              genres: ['Action', 'Fantasy'],
+              averageScore: 86,
+              studios: { nodes: [{ name: 'MAPPA' }] },
+              streamingEpisodes: [
+                { title: 'Episode 1', thumbnail: 'https://img.example/ep1.jpg', url: 'https://crunchyroll.com/1', site: 'Crunchyroll' },
+                { title: 'Episode 2', thumbnail: 'javascript:alert(1)', url: 'http://insecure.example/2', site: 'Other' },
+              ],
+            }),
+          ],
+        },
+      }),
+    );
+    const r = await settle(fetchAiringSchedules({ from: 0, to: 1 }));
+    expect(r.items[0]!.media).toMatchObject({
+      episodes: 12,
+      bannerImage: 'https://s4.anilist.co/banner.jpg',
+      synopsis: '<b>Historia</b><br>Corta',
+      genres: ['Action', 'Fantasy'],
+      averageScore: 86,
+      studios: ['MAPPA'],
+      streamingEpisodes: [
+        { title: 'Episode 1', thumbnail: 'https://img.example/ep1.jpg', url: 'https://crunchyroll.com/1', site: 'Crunchyroll' },
+        { title: 'Episode 2', thumbnail: null, url: null, site: 'Other' },
+      ],
+    });
+  });
+
   it('"Lo que sigo" con lista vacía no consulta', async () => {
     expect(await fetchAiringSchedules({ from: 0, to: 1, mediaIds: [] })).toEqual({ items: [], truncated: false });
     expect(fetchMock).not.toHaveBeenCalled();
