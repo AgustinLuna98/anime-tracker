@@ -5,13 +5,13 @@ import {
   airedCheckWindow,
   anilistImage,
   checkAiredEpisodes,
-  crunchyrollLink,
   currentMediaIds,
   describeAiredEpisode,
   describeAiredNotification,
   fetchCurrentMediaIds,
   newAiredEpisodes,
   parseAiredState,
+  safeCrunchyrollUrl,
   updateNotified,
   weekRange,
   type AiredCheckState,
@@ -116,11 +116,8 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
-function safeCrunchyrollUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  return crunchyrollLink([
-    { site: 'Crunchyroll', url: raw, type: 'STREAMING', language: null, notes: null, isDisabled: false, color: null, icon: null },
-  ]);
+function isNonNegativeInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 }
 
 function parseNovedadItem(raw: unknown): NovedadItem | null {
@@ -144,7 +141,7 @@ function parseNovedadItem(raw: unknown): NovedadItem | null {
   };
 
   if (kind === 'episodio') {
-    if (!isPositiveInt(raw.scheduleId) || !isFiniteNumber(raw.episode) || raw.episode < 0) return null;
+    if (!isPositiveInt(raw.scheduleId) || !isNonNegativeInt(raw.episode)) return null;
     return {
       ...base,
       kind: 'episodio',

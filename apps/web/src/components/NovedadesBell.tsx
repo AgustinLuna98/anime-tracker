@@ -59,6 +59,9 @@ export default function NovedadesBell({
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const manualAbortRef = useRef<AbortController | null>(null);
   const isMobile = useIsMobile();
   const panelId = useId();
   const headingId = useId();
@@ -67,7 +70,11 @@ export default function NovedadesBell({
   // Cede un tick al montar para que Viendo o Calendario inicien su carga primero y se reutilice su caché
   useEffect(() => {
     const id = setTimeout(() => setReady(true), 0);
-    return () => clearTimeout(id);
+    return () => {
+      clearTimeout(id);
+      manualAbortRef.current?.abort();
+      manualAbortRef.current = null;
+    };
   }, []);
 
   const getNow = useCallback(() => (now ? now.getTime() : Date.now()), [now]);
@@ -80,7 +87,7 @@ export default function NovedadesBell({
     },
     initialData: () => readNovedadesState(viewer.id, getNow()),
     initialDataUpdatedAt: () => readNovedadesState(viewer.id, getNow()).lastRunAt ?? 0,
-    enabled: ready && watchingFetching === 0 && calendarFetching === 0,
+    enabled: ready && watchingFetching === 0 && calendarFetching === 0 && seconds === 0,
     staleTime: NOVEDADES_CHECK_INTERVAL_MS,
     refetchOnWindowFocus: false,
     retry: false,
@@ -115,21 +122,32 @@ export default function NovedadesBell({
 
   const handleManualRefresh = async () => {
     if (refreshing || seconds > 0) return;
+    manualAbortRef.current?.abort();
+    const controller = new AbortController();
+    manualAbortRef.current = controller;
     setRefreshing(true);
     setManualError(null);
     try {
-      const res = await syncNovedades(viewer.id, token, queryClient, { force: true, now: getNow() });
+      const res = await syncNovedades(viewer.id, token, queryClient, {
+        force: true,
+        now: getNow(),
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const newlyUnread = new Set(res.state.items.filter((i) => i.unread).map((i) => i.id));
-      const finalState = open && newlyUnread.size > 0 ? markAllNovedadesRead(res.state) : res.state;
-      if (open && newlyUnread.size > 0) {
+      const isOpenNow = openRef.current;
+      const finalState = isOpenNow && newlyUnread.size > 0 ? markAllNovedadesRead(res.state) : res.state;
+      if (isOpenNow && newlyUnread.size > 0) {
         setHighlightedIds((prev) => new Set([...prev, ...newlyUnread]));
         writeNovedadesState(viewer.id, finalState);
       }
       queryClient.setQueryData(queryKey, finalState);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setManualError(err instanceof Error ? err.message : 'No se pudieron revisar las novedades.');
     } finally {
-      setRefreshing(false);
+      if (manualAbortRef.current === controller) manualAbortRef.current = null;
+      if (!controller.signal.aborted) setRefreshing(false);
     }
   };
 

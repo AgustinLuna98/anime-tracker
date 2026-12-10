@@ -214,7 +214,7 @@ describe('utilidades y compartición de Novedades', () => {
     const merged = mergeNovedades([ep], [secuela], NOW_MS);
     expect(merged.map((i) => i.id)).toEqual(['secuela:300', 'ep:10']);
 
-    // Rechaza evil.example en cover y crunchyrollUrl al parsear desde localStorage
+    // Rechaza evil.example en cover y crunchyrollUrl, y episodios no enteros al parsear caché
     const parsed = parseNovedadesState(
       {
         version: 1,
@@ -228,6 +228,9 @@ describe('utilidades y compartición de Novedades', () => {
             cover: 'https://evil.example/tracker.png',
             crunchyrollUrl: 'https://evil.example/phish',
           },
+          { ...ep, id: 'ep:bad-float', episode: 1.5 },
+          { ...ep, id: 'ep:bad-neg', episode: -1 },
+          { ...ep, id: 'ep:bad-huge', episode: 1e25 },
           { kind: 'desconocido', id: 'bad' },
         ],
       },
@@ -399,5 +402,92 @@ describe('NovedadesBell UI', () => {
     await flush();
     expect(core.checkAiredEpisodes).toHaveBeenCalledTimes(2);
     expect(panel.textContent).toContain('Salió el ep 2 de Dandadan');
+  });
+
+  it('si se cierra la bandeja durante Actualizar deja los avisos como no leídos y aborta al desmontar', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['watching', 7], [makeWatchingEntry(101, 'CURRENT')]);
+    const seed = emptyNovedadesState();
+    seed.lastRunAt = NOW_MS;
+    writeNovedadesState(7, seed);
+
+    let resolveCheck!: (val: core.AiredCheckResult) => void;
+    let firstSignal: AbortSignal | undefined;
+    vi.mocked(core.checkAiredEpisodes).mockImplementationOnce((_ids, _state, _tok, opts) => {
+      firstSignal = opts?.signal;
+      return new Promise((resolve) => {
+        resolveCheck = resolve;
+      });
+    });
+
+    await renderBell({ client });
+    const bellBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Novedades"]')!;
+    await act(async () => bellBtn.click());
+
+    // Inicia Actualizar y cierra la bandeja antes de que responda
+    const refreshBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Actualizar novedades"]')!;
+    await act(async () => refreshBtn.click());
+    expect(firstSignal?.aborted).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(host.querySelector('[data-testid="novedades-panel"]')).toBeNull();
+
+    // Llega el episodio con la bandeja ya cerrada -> debe quedar sin leer y subir el contador
+    const ep = makeAiring(3001, 101, 8, '2026-12-09T14:55:00Z', 'Dandadan');
+    await act(async () => {
+      resolveCheck({
+        notification: { kind: 'episodes', items: [ep] },
+        state: { lastCheckedAt: NOW_MS, notified: [{ id: 3001, at: NOW_MS }] },
+        queried: true,
+      });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="novedades-badge"]')?.textContent).toBe('1');
+    expect(readNovedadesState(7, NOW_MS).items[0]?.unread).toBe(true);
+
+    // Otro Actualizar en vuelo debe abortarse al desmontar el componente
+    let secondSignal: AbortSignal | undefined;
+    vi.mocked(core.checkAiredEpisodes).mockImplementationOnce((_ids, _state, _tok, opts) => {
+      secondSignal = opts?.signal;
+      return new Promise(() => {});
+    });
+    await act(async () => bellBtn.click());
+    const refreshBtn2 = host.querySelector<HTMLButtonElement>('button[aria-label="Actualizar novedades"]')!;
+    await act(async () => refreshBtn2.click());
+    expect(secondSignal?.aborted).toBe(false);
+    act(() => root.unmount());
+    expect(secondSignal?.aborted).toBe(true);
+  });
+
+  it('omite la consulta automática mientras hay una pausa 429 activa', async () => {
+    vi.useFakeTimers();
+    try {
+      const listeners = new Set<(pause: core.RateLimitPause | null) => void>();
+      const activePause: core.RateLimitPause = { reason: 'rate-limit', until: Date.now() + 10_000 };
+      vi.spyOn(core, 'onRateLimitPause').mockImplementation((listener) => {
+        listeners.add(listener);
+        listener(activePause);
+        return () => {
+          listeners.delete(listener);
+        };
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(['watching', 7], [makeWatchingEntry(101, 'CURRENT')]);
+      await renderBell({ client });
+
+      // Con pausa 429 activa no se dispara la consulta automática
+      expect(core.checkAiredEpisodes).not.toHaveBeenCalled();
+
+      // Al vencer la pausa, se habilita y consulta
+      await act(async () => {
+        for (const l of listeners) l(null);
+      });
+      await flush();
+      expect(core.checkAiredEpisodes).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
