@@ -27,3 +27,4 @@ export * from './tmdb/cache.ts';
 export * from './tmdb/where.ts';
 export * from './summary/year.ts';
 export * from './summary/api.ts';
+export * from './summary/cache.ts';
