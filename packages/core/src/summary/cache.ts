@@ -39,14 +39,15 @@ export interface SummaryCacheStorage {
 /**
  * Borra todas las claves del resumen (`anime-tracker.resumen.*`, de cualquier usuario y versión):
  * para cerrar o cambiar de sesión. Devuelve cuántas borró. No toca otras claves.
+ * Ojo: el parámetro no se llama `storage` a propósito; WXT importa solo ese nombre en la extensión.
  */
-export function clearSummaryCache(storage: SummaryCacheStorage): number {
+export function clearSummaryCache(store: SummaryCacheStorage): number {
   const keys: string[] = [];
-  for (let i = 0; i < storage.length; i++) {
-    const key = storage.key(i);
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
     if (key?.startsWith(SUMMARY_CACHE_PREFIX)) keys.push(key);
   }
-  for (const key of keys) storage.removeItem(key);
+  for (const key of keys) store.removeItem(key);
   return keys.length;
 }
 
