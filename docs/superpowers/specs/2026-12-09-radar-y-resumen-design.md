@@ -128,6 +128,15 @@ menos de 13 episodios. Así queda fuera por defecto y se suma solo con "Incluirl
 1–11 en diciembre y terminó el 12 en enero → en enero sale como ráfaga de 12, no como 12 episodios
 del mes (se pierde 1 episodio por defecto, a cambio de no inflar).
 
+**Excepción, obras de 1 episodio** (decisión del Líder Técnico tras SUM-1 de QA): si la obra tiene
+`episodes = 1`, o `episodes` es null y el formato es `MOVIE`, ese "completed"/"rewatched" sin
+episodio previo **cuenta como visto normal**: 1 episodio, minutos = `duration` de la obra, sin
+ráfaga. Ver una película u OVA de una sentada no es inflar. La regla de ráfaga solo aplica a obras de
+2 o más episodios (o de total desconocido que no son película). Si a una película le falta
+`duration`, los 24 min por defecto la subestiman: se marca "aprox." como cualquier duración faltante.
+
+**`progress` "0"** (o un rango que termina en 0) no es un episodio visto: cuenta 0 y se descarta.
+
 ### 2.2 Límites (qué no se puede saber y cómo se muestra)
 
 - **Lo que se marcó, no lo que se vio:** la actividad registra cuándo se marcó el episodio en
