@@ -32,7 +32,7 @@ type Token = string | null | undefined;
 type RawCard = Partial<MediaCard> & { id: number; title: MediaCard['title'] };
 
 const ANILIST_IMAGE_DOMAINS = ['anilist.co'] as const;
-const STREAMING_THUMB_DOMAINS = ['crunchyroll.com', 'vrv.co', 'anilist.co'] as const;
+const STREAMING_THUMB_DOMAINS = ['crunchyroll.com', 'anilist.co'] as const;
 
 function matchesAllowedDomain(hostname: string, domains: readonly string[]): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
@@ -58,7 +58,7 @@ export function anilistImage(url: unknown): string | null {
   return safeHttpsImageFor(url, ANILIST_IMAGE_DOMAINS);
 }
 
-/** Solo miniaturas de episodios HTTPS de CDNs esperables (Crunchyroll, VRV, AniList). */
+/** Solo miniaturas de episodios HTTPS de CDNs esperables (Crunchyroll, AniList). */
 export function streamingThumbnailImage(url: unknown): string | null {
   return safeHttpsImageFor(url, STREAMING_THUMB_DOMAINS);
 }

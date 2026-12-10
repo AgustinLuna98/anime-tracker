@@ -230,6 +230,8 @@ describe('fetchAiringSchedules', () => {
                 { title: 'Episode 1', thumbnail: 'https://img1.ak.crunchyroll.com/ep1.jpg', url: 'https://www.crunchyroll.com/watch/1', site: 'Crunchyroll' },
                 { title: 'Episode 2', thumbnail: 'https://evil.example/tracker.png', url: 'https://evil.example/2', site: 'Crunchyroll' },
                 { title: 'Episode 3', thumbnail: 'https://user:pass@img1.ak.crunchyroll.com/ep3.jpg', url: 'https://img1.ak.crunchyroll.com:8443/ep3', site: 'Crunchyroll' },
+                // VRV ya no existe: sus miniaturas no se aceptan.
+                { title: 'Episode 4', thumbnail: 'https://static.vrv.co/ep4.jpg', url: 'https://vrv.co/watch/4', site: 'VRV' },
               ],
             }),
             airing(2, 51, {
@@ -255,6 +257,7 @@ describe('fetchAiringSchedules', () => {
         { title: 'Episode 1', thumbnail: 'https://img1.ak.crunchyroll.com/ep1.jpg', url: 'https://www.crunchyroll.com/watch/1', site: 'Crunchyroll' },
         { title: 'Episode 2', thumbnail: null, url: null, site: 'Crunchyroll' },
         { title: 'Episode 3', thumbnail: null, url: null, site: 'Crunchyroll' },
+        { title: 'Episode 4', thumbnail: null, url: null, site: 'VRV' },
       ],
     });
     expect(r.items[1]!.media.coverImage).toEqual({ large: null, color: null });
