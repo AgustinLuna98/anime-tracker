@@ -40,6 +40,9 @@ export function formatFuzzyDate(date: FuzzyDate | null | undefined): string {
   return `${clean.day} ${SHORT_MONTHS[clean.month - 1]} ${clean.year}`;
 }
 
+/** El mayor valor (ms) que acepta Date. */
+const MAX_DATE_MS = 8.64e15;
+
 function dayNumber(ms: number, timeZone: string): number {
   const [y, m, d] = localDateKey(ms, timeZone).split('-').map(Number);
   return Date.UTC(y!, m! - 1, d!) / 86_400_000;
@@ -52,8 +55,9 @@ export function nextEpisodeText(
   timeZone: string = ARGENTINA_TZ,
 ): string {
   const at = next.airingAt * 1000;
-  // Hora rota: no se inventa un día (y localDateKey no tira RangeError).
-  if (!Number.isFinite(at) || !Number.isFinite(now)) return `Ep ${next.episode} sin fecha`;
+  // Hora rota o fuera del rango de Date (±8,64e15 ms): no se inventa un día (y localDateKey no
+  // tira RangeError).
+  if (!(Math.abs(at) <= MAX_DATE_MS) || !(Math.abs(now) <= MAX_DATE_MS)) return `Ep ${next.episode} sin fecha`;
   if (at <= now) return `Ep ${next.episode} ya salió`;
   const days = dayNumber(at, timeZone) - dayNumber(now, timeZone);
   if (days <= 0) return `Ep ${next.episode} sale hoy`;

@@ -15,12 +15,14 @@ import {
   radarDateText,
   radarFormatLabel,
   radarGroups,
+  radarNextEpisode,
   radarRelationText,
   radarStage,
   radarStatusLabel,
   removeRadarItem,
   saveRadarPartial,
   unhideRadarItem,
+  RADAR_MAX_AIRING_AT,
   RADAR_SCAN_INTERVAL_MS,
   type RadarItem,
   type RadarNode,
@@ -473,6 +475,22 @@ describe('validación de datos de AniList y de la caché (revisión y QA de la f
     expect(radarDateText(raw, NOW)).toBe('Sin fecha');
     expect(nextEpisodeText({ episode: 3, airingAt: Number.NaN }, NOW)).toBe('Ep 3 sin fecha');
     expect(nextEpisodeText({ episode: 3, airingAt: Infinity }, NOW)).toBe('Ep 3 sin fecha');
+  });
+
+  it('Revisor: airingAt enorme (más allá de 2100) no tira RangeError; cae a la fecha', () => {
+    expect(RADAR_MAX_AIRING_AT).toBe(4_102_444_800);
+    expect(radarNextEpisode({ episode: 3, airingAt: RADAR_MAX_AIRING_AT })).toEqual({ episode: 3, airingAt: RADAR_MAX_AIRING_AT });
+    for (const airingAt of [RADAR_MAX_AIRING_AT + 1, 8.64e12 + 1, Number.MAX_SAFE_INTEGER]) {
+      expect(radarNextEpisode({ episode: 3, airingAt })).toBeNull();
+      const raw = item(3, { status: 'en-emision', startDate: { year: 2027, month: 1, day: 16 }, nextAiringEpisode: { episode: 3, airingAt } });
+      expect(() => radarDateText(raw, NOW)).not.toThrow();
+      expect(radarDateText(raw, NOW)).toBe('16 ene 2027');
+      expect(parseRadarCache({ items: [raw] })!.items[0]!.nextAiringEpisode).toBeNull();
+      expect(single(node(9, { status: 'RELEASING', nextAiringEpisode: { episode: 3, airingAt } }))[0]!.nextAiringEpisode).toBeNull();
+      // Llamada directa con un valor sin limpiar: tampoco tira.
+      expect(() => nextEpisodeText({ episode: 3, airingAt }, NOW)).not.toThrow();
+    }
+    expect(nextEpisodeText({ episode: 3, airingAt: Number.MAX_SAFE_INTEGER }, NOW)).toBe('Ep 3 sin fecha');
   });
 
   it('QA: año "abc" no se muestra como "1 ene abc"', () => {
