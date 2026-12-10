@@ -110,12 +110,15 @@ export function radarFuzzyDate(v: unknown): FuzzyDate | null {
   return { year, month, day: month === null ? null : intIn(d.day, 1, 31) };
 }
 
-/** Próximo episodio limpio: episodio entero positivo y hora (segundos) entera no negativa. */
+/** Tope de `airingAt` (1/1/2100, en segundos): más allá Date tira RangeError o no tiene sentido. */
+export const RADAR_MAX_AIRING_AT = Date.UTC(2100, 0, 1) / 1000;
+
+/** Próximo episodio limpio: episodio entero positivo y hora (segundos) entera entre 1970 y 2100. */
 export function radarNextEpisode(v: unknown): { episode: number; airingAt: number } | null {
   if (typeof v !== 'object' || v === null) return null;
   const n = v as Record<string, unknown>;
   const episode = intIn(n.episode, 1, Number.MAX_SAFE_INTEGER);
-  const airingAt = intIn(n.airingAt, 0, Number.MAX_SAFE_INTEGER);
+  const airingAt = intIn(n.airingAt, 0, RADAR_MAX_AIRING_AT);
   return episode === null || airingAt === null ? null : { episode, airingAt };
 }
 
