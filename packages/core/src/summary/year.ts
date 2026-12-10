@@ -26,6 +26,8 @@ export interface YearActivity {
   episodes: number | null;
   /** Minutos por episodio; null si AniList no lo sabe. */
   duration: number | null;
+  /** Formato de AniList ("TV", "MOVIE", "OVA"…); null si no se sabe. */
+  format: string | null;
 }
 
 export const BURST_ACTIVITY_EPISODES = 13;
@@ -40,10 +42,11 @@ export const MAX_EPISODE_NUMBER = 100_000;
 
 const episodeNumber = (text: string | undefined): number | null => {
   const n = Number(text);
-  return Number.isSafeInteger(n) && n >= 0 && n <= MAX_EPISODE_NUMBER ? n : null;
+  // AniList numera desde 1: "0" no es un episodio visto.
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_EPISODE_NUMBER ? n : null;
 };
 
-/** Cuántos episodios dice `progress`: "7" → 1, "1 - 5" → 5, vacío o roto → 0. */
+/** Cuántos episodios dice `progress`: "7" → 1, "1 - 5" → 5, "0", vacío o roto → 0. */
 export function parseActivityProgress(progress: string | null | undefined): number {
   const text = typeof progress === 'string' ? progress.trim() : '';
   const range = /^(\d{1,6})\s*-\s*(\d{1,6})$/.exec(text);
@@ -77,7 +80,7 @@ export interface CountedActivity {
   minutes: number;
   /** Faltaba la duración: se asumieron 24 min. */
   approximate: boolean;
-  /** Marcado de golpe: ≥ 13 episodios en una actividad, > 40 en el día o "completed" sin origen. */
+  /** Marcado de golpe: ≥ 13 episodios en una actividad, > 40 en el día o "completed" sin origen (2+ eps). */
   burst: boolean;
   /** Es la actividad que lo completa. */
   completes: boolean;
@@ -87,7 +90,8 @@ export interface CountedActivity {
  * Cuenta los episodios de cada actividad. Al completar se suma lo que faltaba desde el último
  * episodio marcado. Si no hay ninguno antes en las actividades dadas (la empezó el año anterior,
  * "Ya lo vi" o una importación), se cuenta la serie entera pero siempre como ráfaga, aunque sea
- * corta: así no infla el mes (anexo §2.1).
+ * corta: así no infla el mes. Salvo las obras de 1 episodio (o películas sin total): verlas de una
+ * sentada es lo normal y cuentan como 1 episodio visto (anexo §2.1, SUM-1).
  */
 export function countActivities(
   activities: readonly YearActivity[],
@@ -106,9 +110,9 @@ export function countActivities(
       const last = activityLastEpisode(a.progress);
       if (last !== null) lastEpisode.set(a.mediaId, last);
     } else if (completes) {
-      const total = a.episodes ?? 0;
+      const total = a.episodes ?? (a.format === 'MOVIE' ? 1 : 0);
       const last = lastEpisode.get(a.mediaId);
-      withoutOrigin = last === undefined;
+      withoutOrigin = last === undefined && total >= 2;
       episodes = Math.max(0, total - (last ?? 0));
       lastEpisode.delete(a.mediaId);
     } else {

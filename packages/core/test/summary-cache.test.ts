@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   SUMMARY_CURRENT_MAX_AGE_MS,
   SUMMARY_MEDIA_MAX_AGE_MS,
+  SUMMARY_CACHE_PREFIX,
+  SUMMARY_MEDIA_MAX,
   addToMediaCache,
+  clearSummaryCache,
   mergeYearActivities,
   missingMediaIds,
   refreshCursor,
@@ -34,6 +37,7 @@ const a = (id: number, createdAt: number, extra: Partial<YearActivity> = {}): Ye
   createdAt,
   episodes: 12,
   duration: 24,
+  format: 'TV',
   ...extra,
 });
 const media = (id: number, extra: Partial<SummaryMedia> = {}): SummaryMedia => ({
@@ -58,9 +62,23 @@ describe('caché del año', () => {
     const cache = yearCacheAfterRead(2026, read, NOW, 2026);
     expect(cache.kind).toBe('activities');
     const stored = json(serializeYearCache(cache));
-    expect((stored as { activities: unknown[] }).activities[0]).toEqual([1, 101, 'watched episode', '1 - 2', ar(2026, 3, 1), 12, 24]);
+    expect((stored as { activities: unknown[] }).activities[0]).toEqual([1, 101, 'watched episode', '1 - 2', ar(2026, 3, 1), 12, 24, 'TV']);
     expect(parseYearCache(stored, 2026)).toEqual(cache);
     expect(yearCacheTotals(cache)).toEqual(yearTotals(read.activities, 2026));
+  });
+
+  it('el formato (para las películas) va en la caché; las tuplas viejas sin formato quedan en null', () => {
+    const movie = a(1, ar(2026, 3, 1), { status: 'completed', progress: null, episodes: null, duration: 110, format: 'MOVIE' });
+    const cache = yearCacheAfterRead(2026, { activities: [movie], cursor: null, done: true }, NOW, 2026);
+    const stored = json(serializeYearCache(cache)) as Record<string, unknown>;
+    const parsed = parseYearCache(stored, 2026)!;
+    expect(parsed.kind === 'activities' && parsed.activities).toEqual([movie]);
+    // La película sin total cuenta 1 episodio normal también desde la caché.
+    expect(yearCacheTotals(parsed).rows).toEqual([{ mediaId: 101, month: 3, episodes: 1, minutes: 110, approximate: false, burst: false }]);
+    const old = parseYearCache({ ...stored, activities: [[2, 102, 'watched episode', '1', ar(2026, 3, 2), 12, 24]] }, 2026)!;
+    expect(old.kind === 'activities' && old.activities[0]!.format).toBeNull();
+    const bad = parseYearCache({ ...stored, activities: [[2, 102, 'watched episode', '1', ar(2026, 3, 2), 12, 24, '<b>']] }, 2026)!;
+    expect(bad.kind === 'activities' && bad.activities[0]!.format).toBeNull();
   });
 
   it('completedAt enorme o de otro año en la caché se descarta: el resumen no tira RangeError', () => {
@@ -73,6 +91,52 @@ describe('caché del año', () => {
     const entries = [1, 2, 3, 4, 5].map((mediaId) => ({ mediaId, status: 'COMPLETED', score: 80, completedAt: null }));
     const s = summarizeYear(yearCacheTotals(cache), entries, []);
     expect(s.completed.map((c) => [c.mediaId, c.date])).toEqual([[5, { year: 2025, month: 12, day: 31 }]]);
+  });
+
+  it('Revisor: horas ≥ 1e14 ms y minutos imposibles se descartan', () => {
+    const good = json(serializeYearCache(yearCacheAfterRead(2025, { activities: [a(1, ar(2025, 3, 1))], cursor: null, done: true }, NOW, 2026))) as Record<string, unknown>;
+    expect(parseYearCache({ ...good, savedAt: Number.MAX_SAFE_INTEGER }, 2025)).toBeNull();
+    expect(parseYearCache({ ...good, savedAt: 1e14 }, 2025)).toBeNull();
+    expect(parseYearCache({ ...good, savedAt: 1e14 - 1 }, 2025)).not.toBeNull();
+
+    const current = json(serializeYearCache(yearCacheAfterRead(2026, { activities: [], cursor: { at: ar(2026, 3, 1), ids: [1] }, done: false }, NOW, 2026))) as Record<string, unknown>;
+    expect(parseYearCache({ ...current, cursor: { at: Number.MAX_SAFE_INTEGER, ids: [1] } }, 2026)).toMatchObject({ cursor: null });
+
+    const totals = good.totals as Record<string, unknown>;
+    const row = { mediaId: 5, month: 3, approximate: false, burst: false };
+    const rows = [
+      { ...row, episodes: 2, minutes: 2880 }, // 2 × 1440: el máximo posible
+      { ...row, episodes: 2, minutes: 2881 },
+      { ...row, episodes: 0, minutes: 1 },
+      { ...row, episodes: 1, minutes: 1e300 },
+      { ...row, episodes: 1, minutes: 12.5 },
+    ];
+    const parsed = parseYearCache({ ...good, totals: { ...totals, rows } }, 2025)!;
+    expect(parsed.kind === 'totals' && parsed.totals.rows).toEqual([rows[0]]);
+  });
+
+  it('borra todas las claves del resumen (cerrar o cambiar de sesión) y ninguna otra', () => {
+    const store = new Map<string, string>([
+      [summaryCacheKey(42, 2025), '{}'],
+      [summaryCacheKey(42, 2026), '{}'],
+      [summaryMediaCacheKey(42), '{}'],
+      [summaryCacheKey(7, 2026), '{}'],
+      ['anime-tracker.resumen.v2.42.2026', '{}'],
+      ['anime-tracker.auth', 'x'],
+      ['anime-tracker.radar.v1.42', 'x'],
+      ['otra-app.resumen.v1', 'x'],
+    ]);
+    const storage = {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    expect(clearSummaryCache(storage)).toBe(5);
+    expect([...store.keys()]).toEqual(['anime-tracker.auth', 'anime-tracker.radar.v1.42', 'otra-app.resumen.v1']);
+    expect(clearSummaryCache(storage)).toBe(0);
+    expect(summaryCacheKey(42, 2026).startsWith(SUMMARY_CACHE_PREFIX)).toBe(true);
   });
 
   it('año pasado leído entero: solo los totales, para siempre', () => {
@@ -201,5 +265,16 @@ describe('caché de medias (30 días)', () => {
     expect(Object.keys(cache.items)).toEqual(['1']);
     expect(cache.items[1]!.media).toMatchObject({ cover: null, color: null });
     expect(parseMediaCache({ v: 2, items: {} }, NOW).items).toEqual({});
+  });
+
+  it(`Revisor: al leer también hay tope de ${SUMMARY_MEDIA_MAX}, y quedan las más nuevas`, () => {
+    const items: Record<number, unknown> = {};
+    // 3.100 medias: la id más alta es la más nueva.
+    for (let id = 1; id <= SUMMARY_MEDIA_MAX + 100; id++) items[id] = { media: media(id), at: NOW - (SUMMARY_MEDIA_MAX + 100 - id) * 1000 };
+    const cache = parseMediaCache({ v: 1, items }, NOW);
+    const ids = Object.keys(cache.items).map(Number);
+    expect(ids).toHaveLength(SUMMARY_MEDIA_MAX);
+    expect(Math.min(...ids)).toBe(101);
+    expect(Math.max(...ids)).toBe(SUMMARY_MEDIA_MAX + 100);
   });
 });

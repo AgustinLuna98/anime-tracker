@@ -3,6 +3,7 @@ import {
   AniListError,
   FIRST_ACTIVITY_QUERY,
   LIFETIME_STATS_QUERY,
+  SUMMARY_CURSOR_MAX_IDS,
   SUMMARY_ENTRIES_QUERY,
   SUMMARY_MEDIA_QUERY,
   YEAR_ACTIVITIES_QUERY,
@@ -46,7 +47,7 @@ interface RawActivity {
   status: string;
   progress: string | null;
   createdAt: number;
-  media: { id: number; episodes: number | null; duration: number | null };
+  media: { id: number; episodes: number | null; duration: number | null; format?: unknown };
 }
 
 const raw = (id: number, createdAt: number, extra: Partial<RawActivity> = {}): RawActivity => ({
@@ -54,7 +55,7 @@ const raw = (id: number, createdAt: number, extra: Partial<RawActivity> = {}): R
   status: 'watched episode',
   progress: String(id),
   createdAt,
-  media: { id: 100 + (id % 5), episodes: 12, duration: 24 },
+  media: { id: 100 + (id % 5), episodes: 12, duration: 24, format: 'TV' },
   ...extra,
 });
 
@@ -92,11 +93,11 @@ describe('readYearActivities', () => {
     expect(start).toBe(ar(2026, 1, 1, 0));
     expect(end).toBe(ar(2027, 1, 1, 0));
     expect(bodies()[0]!.variables).toEqual({ userId: 7, from: start - 1, to: end, perPage: 50 });
-    for (const field of ['page: 1', 'type: ANIME_LIST', 'createdAt_greater: $from', 'createdAt_lesser: $to', 'id_not_in: $skip', 'sort: ID', '... on ListActivity', 'media { id episodes duration }']) {
+    for (const field of ['page: 1', 'type: ANIME_LIST', 'createdAt_greater: $from', 'createdAt_lesser: $to', 'id_not_in: $skip', 'sort: ID', '... on ListActivity', 'media { id episodes duration format }']) {
       expect(YEAR_ACTIVITIES_QUERY).toContain(field);
     }
     expect(result).toEqual({
-      activities: [{ id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 3, 1), episodes: 12, duration: 24 }],
+      activities: [{ id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 3, 1), episodes: 12, duration: 24, format: 'TV' }],
       cursor: { at: ar(2026, 3, 1), ids: [1] },
       done: true,
       requests: 1,
@@ -143,18 +144,45 @@ describe('readYearActivities', () => {
     }
   });
 
+  it('maxRequests mayor que 40 no pasa el tope', async () => {
+    serveActivities(Array.from({ length: 2100 }, (_, i) => raw(i + 1, ar(2026, 1, 2) + i * 600)));
+    const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW, maxRequests: 1000 }));
+    expect(r).toMatchObject({ requests: 40, done: false });
+    expect(fetchMock).toHaveBeenCalledTimes(40);
+  });
+
+  it('los ids del cursor no pasan de 500 aunque haya más en el mismo segundo, sin ciclos ni repetidos', async () => {
+    const S = ar(2026, 5, 1);
+    const all = [...Array.from({ length: 600 }, (_, i) => raw(i + 1, S)), ...Array.from({ length: 10 }, (_, i) => raw(1000 + i, S + 60 + i))];
+    serveActivities(all);
+    const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW }));
+    expect(r.done).toBe(true);
+    for (const b of bodies()) expect(((b.variables.skip as number[] | undefined) ?? []).length).toBeLessThanOrEqual(SUMMARY_CURSOR_MAX_IDS);
+    const ids = r.activities.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // Del segundo repleto se leen 550 (10 páginas + 1); lo posterior, entero.
+    expect(ids.filter((id) => id < 1000)).toHaveLength(550);
+    expect(ids.filter((id) => id >= 1000)).toEqual(Array.from({ length: 10 }, (_, i) => 1000 + i));
+    expect(r.requests).toBe(12);
+    expect(r.cursor!.ids.length).toBeLessThanOrEqual(SUMMARY_CURSOR_MAX_IDS);
+  });
+
   it('descarta actividades rotas: ids no enteros positivos, fechas fuera del año, estados vacíos', async () => {
     serveActivities([
       raw(1, ar(2026, 3, 1)),
       raw(2, ar(2026, 3, 2), { media: { id: -3, episodes: 12, duration: 24 } }),
       { ...raw(3, ar(2026, 3, 3)), id: 1.5 },
       raw(4, ar(2026, 3, 4), { status: '' }),
-      raw(5, ar(2026, 3, 5), { media: { id: 9, episodes: -2, duration: 99999 } }),
+      raw(5, ar(2026, 3, 5), { media: { id: 9, episodes: -2, duration: 99999, format: 'movie<script>' } }),
+      raw(6, ar(2026, 3, 6), { media: { id: 10, episodes: null, duration: 110, format: 'MOVIE' } }),
+      raw(7, ar(2026, 3, 7), { media: { id: 11, episodes: 1, duration: 30, format: 42 } }),
     ]);
     const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW }));
-    expect(r.activities.map((a) => [a.id, a.mediaId, a.episodes, a.duration])).toEqual([
-      [1, 101, 12, 24],
-      [5, 9, null, null],
+    expect(r.activities.map((a) => [a.id, a.mediaId, a.episodes, a.duration, a.format])).toEqual([
+      [1, 101, 12, 24, 'TV'],
+      [5, 9, null, null, null],
+      [6, 10, null, 110, 'MOVIE'],
+      [7, 11, 1, 30, null],
     ]);
   });
 
@@ -167,7 +195,7 @@ describe('readYearActivities', () => {
 
   it('refrescar relee el último día y junta por id (AniList actualiza el rango de una actividad)', async () => {
     const saved: YearActivity[] = [
-      { id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 12, 8, 10), episodes: 12, duration: 24 },
+      { id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 12, 8, 10), episodes: 12, duration: 24, format: 'TV' },
     ];
     serveActivities([raw(1, ar(2026, 12, 8, 10), { progress: '1 - 3' }), raw(2, ar(2026, 12, 9, 9))]);
     const cursor = refreshCursor({ at: ar(2026, 12, 8, 10), ids: [1] });

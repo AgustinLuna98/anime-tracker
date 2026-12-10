@@ -1,5 +1,5 @@
 import { ARGENTINA_TZ } from '../discover/schedule.ts';
-import { isSummaryId, parseSummaryMedia, parseYearActivity, type ActivityCursor } from './api.ts';
+import { SUMMARY_CURSOR_MAX_IDS, isSummaryId, parseSummaryMedia, parseYearActivity, type ActivityCursor } from './api.ts';
 import { yearTotals, type SummaryMedia, type YearActivity, type YearTotals, type YearTotalsRow } from './year.ts';
 
 /*
@@ -26,15 +26,41 @@ export function summaryMediaCacheKey(userId: number): string {
   return `anime-tracker.resumen.v1.${userId}.medias`;
 }
 
-/** [id, mediaId, status, progress, createdAt, episodes, duration]: ~3 veces menos que un objeto. */
-type CompactActivity = [number, number, string, string | null, number, number | null, number | null];
+/** Prefijo de todas las claves del resumen (cualquier versión y usuario). */
+export const SUMMARY_CACHE_PREFIX = 'anime-tracker.resumen.';
+
+/** Lo mínimo de `Storage` para borrar (localStorage o un doble en los tests). */
+export interface SummaryCacheStorage {
+  readonly length: number;
+  key(index: number): string | null;
+  removeItem(key: string): void;
+}
+
+/**
+ * Borra todas las claves del resumen (`anime-tracker.resumen.*`, de cualquier usuario y versión):
+ * para cerrar o cambiar de sesión. Devuelve cuántas borró. No toca otras claves.
+ * Ojo: el parámetro no se llama `storage` a propósito; WXT importa solo ese nombre en la extensión.
+ */
+export function clearSummaryCache(store: SummaryCacheStorage): number {
+  const keys: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
+    if (key?.startsWith(SUMMARY_CACHE_PREFIX)) keys.push(key);
+  }
+  for (const key of keys) store.removeItem(key);
+  return keys.length;
+}
+
+/** [id, mediaId, status, progress, createdAt, episodes, duration, format]: ~3 veces menos que un objeto. */
+type CompactActivity = [number, number, string, string | null, number, number | null, number | null, string | null];
 
 export type YearCache =
   | { kind: 'totals'; year: number; savedAt: number; totals: YearTotals }
   | { kind: 'activities'; year: number; savedAt: number; done: boolean; cursor: ActivityCursor | null; activities: YearActivity[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+/** Hora en ms (o segundos del cursor) razonable: < 1e14 ms (año ~5138), lejos del tope de Date. */
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v < 1e14;
 const intIn = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 
@@ -45,13 +71,17 @@ export function serializeYearCache(cache: YearCache): unknown {
   return {
     v: 1,
     ...rest,
-    activities: activities.map((a): CompactActivity => [a.id, a.mediaId, a.status, a.progress, a.createdAt, a.episodes, a.duration]),
+    activities: activities.map((a): CompactActivity => [a.id, a.mediaId, a.status, a.progress, a.createdAt, a.episodes, a.duration, a.format]),
   };
 }
 
+/** Minutos por episodio como mucho (lo mismo que acepta `parseYearActivity`). */
+const MAX_EPISODE_MINUTES = 1440;
+
 function parseRow(v: unknown): YearTotalsRow | null {
-  if (!isObject(v) || !isSummaryId(v.mediaId) || !intIn(v.month, 1, 12)) return null;
-  if (!intIn(v.episodes, 0, 1e7) || typeof v.minutes !== 'number' || !Number.isFinite(v.minutes) || v.minutes < 0) return null;
+  if (!isObject(v) || !isSummaryId(v.mediaId) || !intIn(v.month, 1, 12) || !intIn(v.episodes, 0, 1e7)) return null;
+  // Los minutos son episodios × duración (entera, 1–1440): más que eso es un dato roto.
+  if (!intIn(v.minutes, 0, v.episodes * MAX_EPISODE_MINUTES)) return null;
   return { mediaId: v.mediaId, month: v.month, episodes: v.episodes, minutes: v.minutes, approximate: v.approximate === true, burst: v.burst === true };
 }
 
@@ -79,7 +109,7 @@ function parseTotals(v: unknown, year: number): YearTotals | null {
 
 function parseCursor(v: unknown): ActivityCursor | null {
   if (!isObject(v) || !isTime(v.at) || !Array.isArray(v.ids)) return null;
-  return { at: v.at, ids: v.ids.filter(isSummaryId).slice(-500) };
+  return { at: v.at, ids: v.ids.filter(isSummaryId).slice(-SUMMARY_CURSOR_MAX_IDS) };
 }
 
 /** Lee la caché de un año; rota, de otra versión o de otro año → null (se lee de cero). */
@@ -93,8 +123,9 @@ export function parseYearCache(raw: unknown, year: number): YearCache | null {
   const activities: YearActivity[] = [];
   for (const t of raw.activities.slice(0, SUMMARY_ACTIVITIES_MAX)) {
     if (!Array.isArray(t)) continue;
-    const [id, mediaId, status, progress, createdAt, episodes, duration] = t as unknown[];
-    const a = parseYearActivity({ id, mediaId, status, progress, createdAt, episodes, duration });
+    // Sin el 8.º elemento (formato), queda null.
+    const [id, mediaId, status, progress, createdAt, episodes, duration, format] = t as unknown[];
+    const a = parseYearActivity({ id, mediaId, status, progress, createdAt, episodes, duration, format });
     if (a) activities.push(a);
   }
   return {
@@ -151,12 +182,16 @@ export interface MediaCache {
 export function parseMediaCache(raw: unknown, now: number): MediaCache {
   const items: MediaCache['items'] = {};
   if (!isObject(raw) || raw.v !== 1 || !isObject(raw.items)) return { items };
-  for (const [key, value] of Object.entries(raw.items)) {
+  const valid: { media: SummaryMedia; at: number }[] = [];
+  // Tope también al leer: una caché inflada a mano no se procesa entera.
+  for (const [key, value] of Object.entries(raw.items).slice(0, SUMMARY_MEDIA_MAX * 2)) {
     if (!/^[1-9]\d*$/.test(key) || !isObject(value) || !isTime(value.at)) continue;
     if (now - value.at >= SUMMARY_MEDIA_MAX_AGE_MS || value.at > now + 60_000) continue;
     const media = parseSummaryMedia(value.media);
-    if (media && media.id === Number(key)) items[media.id] = { media, at: value.at };
+    if (media && media.id === Number(key)) valid.push({ media, at: value.at });
   }
+  // Si sobran, quedan las más nuevas (igual que al guardar).
+  for (const item of valid.sort((a, b) => b.at - a.at).slice(0, SUMMARY_MEDIA_MAX)) items[item.media.id] = item;
   return { items };
 }
 
