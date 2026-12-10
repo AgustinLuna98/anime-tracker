@@ -3,7 +3,9 @@ import {
   SUMMARY_CURRENT_MAX_AGE_MS,
   SUMMARY_MEDIA_MAX_AGE_MS,
   addToMediaCache,
+  mergeYearActivities,
   missingMediaIds,
+  refreshCursor,
   parseMediaCache,
   parseYearCache,
   serializeMediaCache,
@@ -80,6 +82,42 @@ describe('caché del año', () => {
     expect(yearCacheAction(current, NOW + SUMMARY_CURRENT_MAX_AGE_MS - 1, 2026)).toBe('ok');
     expect(yearCacheAction(current, NOW + SUMMARY_CURRENT_MAX_AGE_MS, 2026)).toBe('refresh');
     expect(yearCacheAction(current, NOW + 1, 2027)).toBe('refresh');
+  });
+
+  it('cierre del año: el primer cálculo después del 31/12 relee el final y compacta a totales', () => {
+    // Última lectura del año en curso: 31/12 a las 20:00.
+    const saved = [a(1, ar(2026, 6, 1)), a(2, ar(2026, 12, 31, 19))];
+    const before = yearCacheAfterRead(2026, { activities: saved, cursor: { at: ar(2026, 12, 31, 19), ids: [2] }, done: true }, ar(2026, 12, 31, 20) * 1000, 2026);
+    expect(before.kind).toBe('activities');
+
+    // 1/1 a las 00:30: pasaron menos de 12 h, pero el año terminó → refrescar igual.
+    const after = (ar(2027, 1, 1, 0) + 1800) * 1000;
+    const stored = parseYearCache(json(serializeYearCache(before)), 2026)!;
+    expect(yearCacheAction(stored, after, 2027)).toBe('refresh');
+    expect(refreshCursor(stored.kind === 'activities' ? stored.cursor : null)).toEqual({ at: ar(2026, 12, 30, 19), ids: [] });
+
+    // Lo releído: la del 31 cambió (AniList la juntó), una nueva a las 23:30, y nada del 2027.
+    const fresh = [a(2, ar(2026, 12, 31, 19), { progress: '1 - 3' }), a(3, ar(2026, 12, 31, 23) + 1800)];
+    const activities = mergeYearActivities(stored.kind === 'activities' ? stored.activities : [], fresh);
+
+    // Si la relectura se corta, sigue en actividades y se reanuda.
+    const cut = yearCacheAfterRead(2026, { activities, cursor: { at: fresh[1]!.createdAt, ids: [3] }, done: false }, after, 2027);
+    expect(cut.kind).toBe('activities');
+    expect(yearCacheAction(cut, after, 2027)).toBe('resume');
+
+    // Leída entera: se compacta a totales (sin actividades) y queda para siempre.
+    const closed = yearCacheAfterRead(2026, { activities, cursor: { at: fresh[1]!.createdAt, ids: [3] }, done: true }, after, 2027);
+    expect(closed).toEqual({ kind: 'totals', year: 2026, savedAt: after, totals: yearTotals(activities, 2026) });
+    const totals = closed.kind === 'totals' ? closed.totals : null;
+    expect(totals?.rows.map((r) => [r.mediaId, r.month, r.episodes])).toEqual([
+      [101, 6, 2],
+      [102, 12, 3],
+      [103, 12, 2],
+    ]);
+    const roundTrip = parseYearCache(json(serializeYearCache(closed)), 2026)!;
+    expect(roundTrip).toEqual(closed);
+    expect('activities' in (json(serializeYearCache(closed)) as object)).toBe(false);
+    expect(yearCacheAction(roundTrip, after + 400 * 86_400_000, 2028)).toBe('ok');
   });
 
   it('descarta lo roto: otra versión, otro año, filas y actividades inválidas, claves de completedAt raras', () => {
