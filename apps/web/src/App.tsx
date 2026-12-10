@@ -5,6 +5,7 @@ import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import { clearSeasonCache } from './calendar.ts';
 import { clearNovedadesCache } from './novedades.ts';
 import { clearRadarCache } from './radar.ts';
+import { clearSummaryStorage } from './summary.ts';
 import { useRadarBackgroundScan } from './useRadar.ts';
 import AnimeDetailSheet from './components/AnimeDetailSheet.tsx';
 import Calendar from './components/Calendar.tsx';
@@ -16,7 +17,16 @@ import Import from './components/Import.tsx';
 import Login from './components/Login.tsx';
 import Settings from './components/Settings.tsx';
 import Watching from './components/Watching.tsx';
-import { closeAnime, useAnimeHashRoute } from './hashRoute.ts';
+import YearSummary from './components/YearSummary.tsx';
+import {
+  closeAnime,
+  closeHashRoutes,
+  closeSummary,
+  openSummary,
+  replaceSummaryYear,
+  useAnimeHashRoute,
+  useSummaryHashRoute,
+} from './hashRoute.ts';
 import { SessionContext, useSession } from './session.tsx';
 import { useExtension } from './extension.ts';
 import { useRateLimitPause } from './useRateLimitPause.ts';
@@ -38,8 +48,9 @@ export default function App({ loginError }: { loginError?: string | null }) {
         clearSeasonCache();
         clearNovedadesCache();
         clearRadarCache();
+        clearSummaryStorage();
       }
-      if (!current) closeAnime();
+      if (!current) closeHashRoutes();
       queryClient.clear();
     }
     if (changed || current?.expiresAt !== session?.expiresAt) setSession(current);
@@ -48,7 +59,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
 
   const handleLogout = useCallback(() => {
     if (session) logout(session.sessionId);
-    closeAnime();
+    closeHashRoutes();
     syncSession();
   }, [session, syncSession]);
 
@@ -88,8 +99,14 @@ export default function App({ loginError }: { loginError?: string | null }) {
 function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [tab, setTab] = useState<Screen>(readTab);
   const animeId = useAnimeHashRoute();
+  const summaryYear = useSummaryHashRoute();
   const { pause, seconds } = useRateLimitPause();
   const viewer = useQuery({ queryKey: ['viewer'], queryFn: () => fetchViewer(token), staleTime: Infinity });
+
+  const handleTab = useCallback((next: Screen) => {
+    closeSummary();
+    setTab(next);
+  }, []);
 
   useEffect(() => {
     try {
@@ -123,22 +140,38 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   return (
     <SessionContext.Provider value={{ token, viewer: viewer.data }}>
       <RadarBackgroundScanner />
-      <Header tab={tab} onTab={setTab} onLogout={onLogout} />
-      <main className={`mx-auto px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8 ${tab === 'calendar' ? 'max-w-7xl' : 'max-w-6xl'}`}>
-        <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
-        {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('list')} />}
-        {tab === 'calendar' && <Calendar />}
-        {tab === 'discover' && <Discover />}
-        {tab === 'list' && <Completed />}
-        {tab === 'import' && <Import onDone={() => setTab('watching')} />}
-        {tab === 'settings' && <Settings />}
+      <Header
+        tab={tab}
+        inSummary={summaryYear !== null}
+        onTab={handleTab}
+        onOpenSummary={() => openSummary()}
+        onLogout={onLogout}
+      />
+      <main className={`mx-auto px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8 ${summaryYear === null && tab === 'calendar' ? 'max-w-7xl' : 'max-w-6xl'}`}>
+        {summaryYear !== null ? (
+          <YearSummary
+            year={summaryYear}
+            onSelectYear={replaceSummaryYear}
+            onBack={closeSummary}
+          />
+        ) : (
+          <>
+            <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
+            {tab === 'watching' && <Watching onImport={() => setTab('import')} onCompleted={() => setTab('list')} />}
+            {tab === 'calendar' && <Calendar />}
+            {tab === 'discover' && <Discover />}
+            {tab === 'list' && <Completed />}
+            {tab === 'import' && <Import onDone={() => setTab('watching')} />}
+            {tab === 'settings' && <Settings />}
+          </>
+        )}
       </main>
       {animeId !== null && (
         <AnimeDetailSheet
           animeId={animeId}
           onClose={closeAnime}
           onOpenSettings={() => {
-            closeAnime();
+            closeHashRoutes();
             setTab('settings');
           }}
         />
