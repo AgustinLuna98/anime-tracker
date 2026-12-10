@@ -103,16 +103,18 @@ function evictSummaryKeysForQuota(userId: number, keepKey: string): boolean {
   }
 }
 
-/** Guarda la caché de un año; ante QuotaExceededError desaloja claves viejas y si persiste sigue en memoria. */
+const MAX_QUOTA_EVICTIONS = 24;
+
+/** Guarda la caché de un año; ante QuotaExceededError desaloja claves viejas (años y medias) y si persiste sigue en memoria. */
 export function writeYearCache(userId: number, year: number, cache: YearCache): boolean {
   const key = summaryCacheKey(userId, year);
   const serialized = JSON.stringify(serializeYearCache(cache));
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt <= MAX_QUOTA_EVICTIONS; attempt++) {
     try {
       localStorage.setItem(key, serialized);
       return true;
     } catch {
-      if (!evictSummaryKeysForQuota(userId, key)) return false;
+      if (attempt === MAX_QUOTA_EVICTIONS || !evictSummaryKeysForQuota(userId, key)) return false;
     }
   }
   return false;

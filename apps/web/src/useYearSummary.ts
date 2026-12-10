@@ -19,6 +19,7 @@ import {
   type LifetimeStats,
   type SummaryEntry,
   type SummaryMedia,
+  type YearCache,
   type YearSummary,
   type YearTotals,
 } from '@anime-tracker/core';
@@ -88,6 +89,8 @@ export function useYearSummary(
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const runIdRef = useRef(0);
+  /** Respaldo en memoria del año activo cuando localStorage falla por QuotaExceededError. */
+  const memoryCacheRef = useRef<{ userId: number; year: number; cache: YearCache } | null>(null);
 
   const firstActivityQuery = useQuery({
     queryKey: ['summary-first-activity', userId],
@@ -96,9 +99,9 @@ export function useYearSummary(
       const cached = readFirstActivityCache(userId);
       return cached.found ? cached.value : undefined;
     },
-    queryFn: async () => {
-      const value = await fetchFirstActivityAt(token, userId);
-      writeFirstActivityCache(userId, value);
+    queryFn: async ({ signal }) => {
+      const value = await fetchFirstActivityAt(token, userId, { signal });
+      if (!signal.aborted) writeFirstActivityCache(userId, value);
       return value;
     },
   });
@@ -106,13 +109,13 @@ export function useYearSummary(
   const entriesQuery = useQuery({
     queryKey: ['summary-entries', userId],
     staleTime: 10 * 60_000,
-    queryFn: () => fetchYearEntries(token, userId),
+    queryFn: ({ signal }) => fetchYearEntries(token, userId, { signal }),
   });
 
   const lifetimeQuery = useQuery({
     queryKey: ['summary-lifetime', userId],
     staleTime: 10 * 60_000,
-    queryFn: () => fetchLifetimeStats(token, userId),
+    queryFn: ({ signal }) => fetchLifetimeStats(token, userId, { signal }),
   });
 
   useEffect(() => {
@@ -120,7 +123,10 @@ export function useYearSummary(
     const controller = new AbortController();
     const now = Date.now();
     const nowYear = currentArgentinaYear(now);
-    const cached = readYearCache(userId, year);
+    const mem = memoryCacheRef.current;
+    const memoryCached = mem && mem.userId === userId && mem.year === year ? mem.cache : null;
+    if (mem && !memoryCached) memoryCacheRef.current = null;
+    const cached = memoryCached ?? readYearCache(userId, year);
     const action = yearCacheAction(cached, now, nowYear);
 
     const mediaCacheInitial = readMediaCache(userId, now);
@@ -188,7 +194,8 @@ export function useYearSummary(
             currentArgentinaYear(),
             ARGENTINA_TZ,
           );
-          writeYearCache(userId, year, nextCache);
+          const persisted = writeYearCache(userId, year, nextCache);
+          memoryCacheRef.current = persisted ? null : { userId, year, cache: nextCache };
           activeTotals = yearCacheTotals(nextCache, ARGENTINA_TZ);
           isIncomplete = !read.done;
           setTotals(activeTotals);
@@ -200,7 +207,7 @@ export function useYearSummary(
           entries = await queryClient.ensureQueryData({
             queryKey: ['summary-entries', userId],
             staleTime: 10 * 60_000,
-            queryFn: () => fetchYearEntries(token, userId),
+            queryFn: ({ signal }) => fetchYearEntries(token, userId, { signal }),
           });
         } catch {
           // Si falla la lista de completados, igual mostramos actividad y horas.
@@ -243,6 +250,7 @@ export function useYearSummary(
   }, [token, userId, year, reloadNonce, queryClient]);
 
   const recalculate = useCallback(() => {
+    memoryCacheRef.current = null;
     removeYearCache(userId, year);
     void queryClient.invalidateQueries({ queryKey: ['summary-entries', userId] });
     void queryClient.invalidateQueries({ queryKey: ['summary-lifetime', userId] });

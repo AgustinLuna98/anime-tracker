@@ -1,5 +1,6 @@
 import { ARGENTINA_TZ, SUMMARY_FIRST_YEAR, defaultSummaryYear } from '@anime-tracker/core';
 import { useSyncExternalStore } from 'react';
+import { currentArgentinaYear } from './summary.ts';
 
 const ANIME_HASH = /^#\/anime\/([1-9]\d*)$/;
 const SUMMARY_HASH = /^#\/resumen(?:\/(\d{4}))?$/;
@@ -37,12 +38,16 @@ export function parseAnimeHash(hash: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+function isValidSummaryYear(year: number, now = Date.now()): boolean {
+  return Number.isSafeInteger(year) && year >= SUMMARY_FIRST_YEAR && year <= currentArgentinaYear(now, ARGENTINA_TZ);
+}
+
 export function parseSummaryHash(hash: string, now = Date.now()): number | null {
   const match = SUMMARY_HASH.exec(hash);
   if (!match) return null;
   if (!match[1]) return defaultSummaryYear(now, ARGENTINA_TZ);
   const year = Number(match[1]);
-  return Number.isSafeInteger(year) && year >= SUMMARY_FIRST_YEAR && year <= 9999 ? year : null;
+  return isValidSummaryYear(year, now) ? year : null;
 }
 
 export function animeHref(id: number): string {
@@ -81,9 +86,9 @@ export function closeAnime(): void {
   for (const listener of listeners) listener();
 }
 
-export function openSummary(year?: number): void {
-  const targetYear = year ?? defaultSummaryYear(Date.now(), ARGENTINA_TZ);
-  if (!Number.isSafeInteger(targetYear) || targetYear < SUMMARY_FIRST_YEAR || targetYear > 9999) return;
+export function openSummary(year?: number, now = Date.now()): void {
+  const targetYear = year ?? defaultSummaryYear(now, ARGENTINA_TZ);
+  if (!isValidSummaryYear(targetYear, now)) return;
   summaryBehindAnime = null;
   const target = summaryHref(targetYear);
   if (window.location.hash === target) return;
@@ -92,8 +97,8 @@ export function openSummary(year?: number): void {
   for (const listener of listeners) listener();
 }
 
-export function replaceSummaryYear(year: number): void {
-  if (!Number.isSafeInteger(year) || year < SUMMARY_FIRST_YEAR || year > 9999) return;
+export function replaceSummaryYear(year: number, now = Date.now()): void {
+  if (!isValidSummaryYear(year, now)) return;
   summaryBehindAnime = null;
   const target = summaryHref(year);
   if (window.location.hash === target) return;

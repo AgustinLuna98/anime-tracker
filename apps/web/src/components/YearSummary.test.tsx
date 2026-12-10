@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logout, REMEMBERED_KEY, SESSION_ID_KEY } from '../auth.ts';
-import { closeAnime, openAnime, openSummary, parseSummaryHash } from '../hashRoute.ts';
+import { closeAnime, openAnime, openSummary, parseSummaryHash, replaceSummaryYear } from '../hashRoute.ts';
 import { SessionContext } from '../session.tsx';
 import {
   clearSummaryStorage,
@@ -211,14 +211,74 @@ describe('caché del resumen, QuotaExceededError, fechas y limpieza de sesión',
     // Del 1 al 15 de enero, #/resumen sin año abre el año anterior
     expect(parseSummaryHash('#/resumen', JAN_10_2027)).toBe(2026);
     expect(parseSummaryHash('#/resumen/2025', NOW_DEC)).toBe(2025);
+    expect(parseSummaryHash('#/resumen/2026', NOW_DEC)).toBe(2026);
     expect(parseSummaryHash('#/resumen/1999', NOW_DEC)).toBeNull();
+    // Acota años futuros al año actual en Argentina
+    expect(parseSummaryHash('#/resumen/2027', NOW_DEC)).toBeNull();
+    expect(parseSummaryHash('#/resumen/9999', NOW_DEC)).toBeNull();
 
-    openSummary(2026);
+    openSummary(2027, NOW_DEC);
+    expect(window.location.hash).toBe('');
+    openSummary(9999, NOW_DEC);
+    expect(window.location.hash).toBe('');
+
+    openSummary(2026, NOW_DEC);
+    expect(window.location.hash).toBe('#/resumen/2026');
+    replaceSummaryYear(2027, NOW_DEC);
+    expect(window.location.hash).toBe('#/resumen/2026');
+    replaceSummaryYear(9999, NOW_DEC);
+    expect(window.location.hash).toBe('#/resumen/2026');
+    replaceSummaryYear(2025, NOW_DEC);
+    expect(window.location.hash).toBe('#/resumen/2025');
+    openSummary(2026, NOW_DEC);
     expect(window.location.hash).toBe('#/resumen/2026');
     openAnime(101);
     expect(window.location.hash).toBe('#/anime/101');
     closeAnime();
     expect(window.location.hash).toBe('#/resumen/2026');
+  });
+
+  it('desaloja más de 4 años viejos y luego medias del mismo usuario ante QuotaExceededError', () => {
+    for (const oldYear of [2019, 2020, 2021, 2022, 2023, 2024]) {
+      writeYearCache(7, oldYear, {
+        kind: 'totals',
+        year: oldYear,
+        savedAt: NOW_DEC,
+        totals: { year: oldYear, rows: [], completedAt: {}, activities: 1 },
+      });
+    }
+    writeMediaCache(7, {
+      items: { 101: { media: sampleMedias()[0]!, at: NOW_DEC } },
+    });
+    localStorage.setItem('anime-tracker.resumen.v1.99.2020', '{"v":1}');
+
+    const originalSetItem = localStorage.setItem.bind(localStorage);
+    let calls = 0;
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation((k: string, v: string) => {
+      calls++;
+      // Falla los primeros 7 intentos (requiere desalojar 6 años viejos + medias) y entra en el 8.º
+      if (calls <= 7) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return originalSetItem(k, v);
+    });
+
+    try {
+      const target: core.YearCache = {
+        kind: 'totals',
+        year: 2026,
+        savedAt: NOW_DEC,
+        totals: { year: 2026, rows: [], completedAt: {}, activities: 3 },
+      };
+      expect(writeYearCache(7, 2026, target)).toBe(true);
+      for (const oldYear of [2019, 2020, 2021, 2022, 2023, 2024]) {
+        expect(readYearCache(7, oldYear)).toBeNull();
+      }
+      expect(readMediaCache(7, NOW_DEC).items).toEqual({});
+      expect(readYearCache(7, 2026)?.kind).toBe('totals');
+      // No toca claves de otras cuentas
+      expect(localStorage.getItem('anime-tracker.resumen.v1.99.2020')).toBe('{"v":1}');
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });
 
@@ -391,6 +451,105 @@ describe('pantalla YearSummary', () => {
     expect(core.readYearActivities).toHaveBeenCalledTimes(2);
     expect(vi.mocked(core.readYearActivities).mock.calls[1]?.[3]?.cursor).toEqual({ at: MAR_2026_S, ids: [1] });
     expect([...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Seguir leyendo'))).toBeUndefined();
+  });
+
+  it('reanuda desde el ref en memoria al pulsar Seguir leyendo si localStorage lanza QuotaExceededError', async () => {
+    vi.mocked(core.fetchFirstActivityAt).mockResolvedValue(FIRST_2023_S);
+    vi.mocked(core.fetchYearEntries).mockResolvedValue([]);
+    vi.mocked(core.fetchSummaryMedia).mockResolvedValue(sampleMedias());
+    vi.mocked(core.fetchLifetimeStats).mockResolvedValue(null);
+    vi.mocked(core.readYearActivities)
+      .mockResolvedValueOnce({
+        activities: sampleActivities().slice(0, 1), // 5 episodios
+        cursor: { at: MAR_2026_S, ids: [1] },
+        done: false,
+        requests: 40,
+      })
+      .mockResolvedValueOnce({
+        activities: sampleActivities().slice(1, 2), // +1 episodio = 6
+        cursor: { at: APR_2026_S, ids: [2] },
+        done: true,
+        requests: 2,
+      });
+
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+              <YearSummary year={2026} onSelectYear={vi.fn()} onBack={vi.fn()} />
+            </SessionContext.Provider>
+          </QueryClientProvider>,
+        );
+      });
+      await flush();
+
+      // No se pudo persistir en localStorage, pero el estado parcial quedó en memoria
+      expect(readYearCache(7, 2026)).toBeNull();
+      const continueBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Seguir leyendo'))!;
+      expect(continueBtn).toBeDefined();
+
+      await act(async () => continueBtn.click());
+      await flush();
+
+      expect(core.readYearActivities).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(core.readYearActivities).mock.calls[1]?.[3]?.cursor).toEqual({ at: MAR_2026_S, ids: [1] });
+      expect(host.textContent).toContain('6'); // 5 de la primera tanda + 1 de la segunda
+      expect([...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Seguir leyendo'))).toBeUndefined();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('propaga y aborta signal en las 3 queries auxiliares al desmontar la pantalla', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    const pending = <T,>() => new Promise<T>(() => {});
+
+    vi.mocked(core.fetchFirstActivityAt).mockImplementation((_tok, _uid, opts) => {
+      signals.push(opts?.signal);
+      return pending();
+    });
+    vi.mocked(core.fetchYearEntries).mockImplementation((_tok, _uid, opts) => {
+      signals.push(opts?.signal);
+      return pending();
+    });
+    vi.mocked(core.fetchLifetimeStats).mockImplementation((_tok, _uid, opts) => {
+      signals.push(opts?.signal);
+      return pending();
+    });
+    vi.mocked(core.readYearActivities).mockImplementation(() => pending());
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+            <YearSummary year={2026} onSelectYear={vi.fn()} onBack={vi.fn()} />
+          </SessionContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await flush(2);
+
+    expect(signals).toHaveLength(3);
+    for (const signal of signals) {
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+    }
+
+    await act(async () => root.unmount());
+    await flush(2);
+
+    for (const signal of signals) {
+      expect(signal?.aborted).toBe(true);
+    }
+    // Re-crear root para el afterEach
+    root = createRoot(host);
   });
 });
 
