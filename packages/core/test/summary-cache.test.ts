@@ -12,6 +12,7 @@ import {
   serializeYearCache,
   summaryCacheKey,
   summaryMediaCacheKey,
+  summarizeYear,
   yearCacheAction,
   yearCacheAfterRead,
   yearCacheTotals,
@@ -60,6 +61,18 @@ describe('caché del año', () => {
     expect((stored as { activities: unknown[] }).activities[0]).toEqual([1, 101, 'watched episode', '1 - 2', ar(2026, 3, 1), 12, 24]);
     expect(parseYearCache(stored, 2026)).toEqual(cache);
     expect(yearCacheTotals(cache)).toEqual(yearTotals(read.activities, 2026));
+  });
+
+  it('completedAt enorme o de otro año en la caché se descarta: el resumen no tira RangeError', () => {
+    const good = json(serializeYearCache(yearCacheAfterRead(2025, { activities: [a(1, ar(2025, 3, 1))], cursor: null, done: true }, NOW, 2026))) as Record<string, unknown>;
+    const totals = good.totals as Record<string, unknown>;
+    const ok = ar(2025, 12, 31, 23) * 1000; // 1/1/2026 en UTC: entra por el margen de zona horaria
+    const completedAt = { '1': Number.MAX_SAFE_INTEGER, '2': 8.64e15 + 1, '3': ar(2024, 6, 1) * 1000, '4': ar(2027, 6, 1) * 1000, '5': ok };
+    const cache = parseYearCache({ ...good, totals: { ...totals, completedAt } }, 2025)!;
+    expect(cache.kind === 'totals' && cache.totals.completedAt).toEqual({ 5: ok });
+    const entries = [1, 2, 3, 4, 5].map((mediaId) => ({ mediaId, status: 'COMPLETED', score: 80, completedAt: null }));
+    const s = summarizeYear(yearCacheTotals(cache), entries, []);
+    expect(s.completed.map((c) => [c.mediaId, c.date])).toEqual([[5, { year: 2025, month: 12, day: 31 }]]);
   });
 
   it('año pasado leído entero: solo los totales, para siempre', () => {
@@ -131,19 +144,20 @@ describe('caché del año', () => {
     expect(parseYearCache('x', 2025)).toBeNull();
 
     const totals = good.totals as Record<string, unknown>;
+    const T = ar(2025, 5, 1) * 1000;
     const broken = parseYearCache(
       {
         ...good,
         totals: {
           ...totals,
           rows: [...(totals.rows as unknown[]), { mediaId: -1, month: 3, episodes: 1, minutes: 24 }, { mediaId: 5, month: 13, episodes: 1, minutes: 24 }, { mediaId: 5, month: 3, episodes: 1.5, minutes: 24 }, { mediaId: 5, month: 3, episodes: 1, minutes: Number.NaN }],
-          completedAt: { '': 5, '-1': 5, '1.5': 5, '012': 5, '7': 5, '8': 'x' },
+          completedAt: { '': T, '-1': T, '1.5': T, '012': T, '7': T, '8': 'x' },
         },
       },
       2025,
     );
     expect(broken!.kind === 'totals' && broken!.totals.rows).toEqual(totals.rows);
-    expect(broken!.kind === 'totals' && broken!.totals.completedAt).toEqual({ 7: 5 });
+    expect(broken!.kind === 'totals' && broken!.totals.completedAt).toEqual({ 7: T });
 
     const acts = parseYearCache(
       {

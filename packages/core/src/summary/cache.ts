@@ -55,12 +55,18 @@ function parseRow(v: unknown): YearTotalsRow | null {
   return { mediaId: v.mediaId, month: v.month, episodes: v.episodes, minutes: v.minutes, approximate: v.approximate === true, burst: v.burst === true };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function parseTotals(v: unknown, year: number): YearTotals | null {
   if (!isObject(v) || v.year !== year || !Array.isArray(v.rows) || !intIn(v.activities, 0, 1e7)) return null;
   const completedAt: Record<number, number> = {};
+  // Solo fechas de ese año (con un día de margen por la zona horaria): una enorme haría tirar
+  // RangeError al pasarla a fecha en el resumen.
+  const from = Date.UTC(year, 0, 1) - DAY_MS;
+  const to = Date.UTC(year + 1, 0, 1) + DAY_MS;
   if (isObject(v.completedAt)) {
     for (const [key, at] of Object.entries(v.completedAt)) {
-      if (/^[1-9]\d*$/.test(key) && isSummaryId(Number(key)) && isTime(at)) completedAt[Number(key)] = at;
+      if (/^[1-9]\d*$/.test(key) && isSummaryId(Number(key)) && intIn(at, from, to)) completedAt[Number(key)] = at;
     }
   }
   return {
