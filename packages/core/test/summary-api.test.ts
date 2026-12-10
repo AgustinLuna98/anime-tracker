@@ -167,6 +167,16 @@ describe('readYearActivities', () => {
     expect(r.cursor!.ids.length).toBeLessThanOrEqual(SUMMARY_CURSOR_MAX_IDS);
   });
 
+  it('si el salto de segundo cae en el último segundo del año, termina en vez de quedar a medias', async () => {
+    // >550 en 31/12 23:59:59 y el tope justo en la página del salto: antes quedaba un cursor
+    // { at: end } con done: false, que al reanudar se descartaba y se releía el año de cero.
+    const { end } = yearBounds(2026);
+    serveActivities(Array.from({ length: 600 }, (_, i) => raw(i + 1, end - 1)));
+    const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW, maxRequests: 11 }));
+    expect(r).toMatchObject({ done: true, requests: 11, cursor: { at: end, ids: [] } });
+    expect(r.activities).toHaveLength(550);
+  });
+
   it('descarta actividades rotas: ids no enteros positivos, fechas fuera del año, estados vacíos', async () => {
     serveActivities([
       raw(1, ar(2026, 3, 1)),

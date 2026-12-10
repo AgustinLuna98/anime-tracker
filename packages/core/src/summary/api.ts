@@ -212,7 +212,9 @@ export async function readYearActivities(
       cursor = ids.length > SUMMARY_CURSOR_MAX_IDS ? { at: at + 1, ids: [] } : { at, ids };
     }
     const progress = cursor ? Math.min(1, Math.max(0, (cursor.at - start) / Math.max(1, until - start))) : 0;
-    const finished = raw.length < SUMMARY_ACTIVITY_PER_PAGE || fresh.length === 0;
+    // El salto de segundo en el último segundo del año deja `cursor.at === end`: no queda nada por leer
+    // (y validCursor descartaría ese cursor al reanudar, releyendo el año entero).
+    const finished = raw.length < SUMMARY_ACTIVITY_PER_PAGE || fresh.length === 0 || (cursor !== null && cursor.at >= end);
     onPage?.({ activities: fresh, progress: finished ? 1 : progress, requests });
     if (finished) return { activities, cursor, done: true, requests };
   }
