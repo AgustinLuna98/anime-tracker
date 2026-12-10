@@ -14,6 +14,7 @@ import {
   isAniListAbort,
   parseAiredState,
   resetAniListClientForTests,
+  safeCrunchyrollUrl,
   type AiringItem,
   type ExternalLink,
 } from '../src/index.ts';
@@ -306,11 +307,40 @@ describe('textos del aviso', () => {
     expect(describeAiredNotification({ kind: 'summary', episodes: 4, animes: 2, items: two })[0]!.message).toBe('Anime 1 y Anime 2. Salieron en Japón.');
   });
 
+  it('la portada solo pasa si es una imagen https de AniList (sin depender de quien llama)', () => {
+    for (const bad of ['http://s4.anilist.co/c.jpg', 'https://evil.example/c.jpg', 'https://u:p@s4.anilist.co/c.jpg', 'https://s4.anilist.co:8443/c.jpg', 'javascript:alert(1)']) {
+      const item = ep(1, 1, 0);
+      item.media.coverImage = { large: bad, color: null } as typeof item.media.coverImage;
+      expect(describeAiredEpisode(item).cover).toBeNull();
+      const items = [item, ep(2, 1, 0), ep(3, 1, 0), ep(4, 1, 0)];
+      expect(describeAiredNotification({ kind: 'summary', episodes: 4, animes: 1, items })[0]!.cover).toBeNull();
+    }
+  });
+
+  it('safeCrunchyrollUrl: https de Crunchyroll sin puerto ni credenciales', () => {
+    expect(safeCrunchyrollUrl('https://www.crunchyroll.com/series/A')).toBe('https://www.crunchyroll.com/series/A');
+    expect(safeCrunchyrollUrl('https://crunchyroll.com/x')).toBe('https://crunchyroll.com/x');
+    for (const bad of [
+      'http://www.crunchyroll.com/x',
+      'https://www.crunchyroll.com:8443/x',
+      'https://user@www.crunchyroll.com/x',
+      'https://:pw@www.crunchyroll.com/x',
+      'https://crunchyroll.com.evil.example/x',
+      'https://evilcrunchyroll.com/x',
+      'nada',
+      42,
+      null,
+    ]) {
+      expect(safeCrunchyrollUrl(bad)).toBeNull();
+    }
+  });
+
   it('crunchyrollLink: solo https de Crunchyroll y activo', () => {
     expect(crunchyrollLink(null)).toBeNull();
     expect(crunchyrollLink([cr('http://www.crunchyroll.com/x')])).toBeNull();
     expect(crunchyrollLink([cr('https://crunchyroll.com.evil.example/x')])).toBeNull();
     expect(crunchyrollLink([cr('https://user:pw@www.crunchyroll.com/x')])).toBeNull();
+    expect(crunchyrollLink([cr('https://www.crunchyroll.com:8443/x')])).toBeNull();
     expect(crunchyrollLink([cr('https://www.crunchyroll.com/x', { isDisabled: true })])).toBeNull();
     expect(crunchyrollLink([{ ...cr('https://www.netflix.com/x'), site: 'Netflix' }])).toBeNull();
     expect(crunchyrollLink([cr('nada'), cr('https://www.crunchyroll.com/series/A')])).toBe('https://www.crunchyroll.com/series/A');

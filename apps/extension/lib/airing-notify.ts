@@ -1,10 +1,12 @@
 import {
   AIRING_CHECK_MINUTES,
+  anilistImage,
   checkAiredEpisodes,
   CURRENT_REFRESH_MS,
   describeAiredNotification,
   fetchCurrentMediaIds,
   onRateLimitPause,
+  safeCrunchyrollUrl,
   type AiredMessage,
 } from '@anime-tracker/core';
 import { APP_URL } from './config.ts';
@@ -136,7 +138,7 @@ async function showNotification(viewerId: number, message: AiredMessage): Promis
   const buttons = message.crunchyrollUrl ? [{ title: 'Ver en Crunchyroll' }] : undefined;
   try {
     // La portada (solo de AniList). Si el navegador no la puede cargar, va con el ícono.
-    await browser.notifications.create(id, { ...base, iconUrl: message.cover ?? icon, ...(buttons ? { buttons } : {}) });
+    await browser.notifications.create(id, { ...base, iconUrl: anilistImage(message.cover) ?? icon, ...(buttons ? { buttons } : {}) });
   } catch {
     try {
       await browser.notifications.create(id, { ...base, iconUrl: icon, ...(buttons ? { buttons } : {}) });
@@ -160,16 +162,9 @@ export async function onNotificationClicked(id: string): Promise<void> {
 /** "Ver en Crunchyroll": solo un link de Crunchyroll https guardado por la extensión. */
 export async function onNotificationButton(id: string, index: number): Promise<void> {
   if (!notificationTarget(id) || index !== 0) return;
-  const url = (await readLinks())[id];
+  // Mismo criterio que crunchyrollLink: https, Crunchyroll, sin puerto ni credenciales.
+  const url = safeCrunchyrollUrl((await readLinks())[id]);
   if (!url) return;
-  let safe = false;
-  try {
-    const parsed = new URL(url);
-    safe = parsed.protocol === 'https:' && (parsed.hostname === 'crunchyroll.com' || parsed.hostname.endsWith('.crunchyroll.com'));
-  } catch {
-    safe = false;
-  }
-  if (!safe) return;
   await browser.tabs.create({ url });
   await browser.notifications.clear(id);
   await saveLink(id, null);

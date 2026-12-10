@@ -1,6 +1,6 @@
 import { anilistRequest, type RequestOptions } from '../anilist/client.ts';
 import { displayTitle } from '../episodes.ts';
-import { fetchAiredPage } from './api.ts';
+import { anilistImage, fetchAiredPage } from './api.ts';
 import { CURRENT_LIST_QUERY } from './queries.ts';
 import {
   newAiredEpisodes,
@@ -185,19 +185,26 @@ export async function checkAiredEpisodes(
 
 // ---------------------------------------------------------------- textos
 
+/** Un link https de Crunchyroll (o un subdominio), sin puerto ni credenciales; si no, null. */
+export function safeCrunchyrollUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const url = new URL(raw);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    if (host !== 'crunchyroll.com' && !host.endsWith('.crunchyroll.com')) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 /** El link de Crunchyroll del anime (https, dominio de Crunchyroll, activo), o null. */
 export function crunchyrollLink(links: readonly ExternalLink[] | null | undefined): string | null {
   for (const link of links ?? []) {
     if (link.site !== 'Crunchyroll' || link.isDisabled) continue;
-    try {
-      const url = new URL(link.url);
-      const host = url.hostname.toLowerCase();
-      if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
-      if (host !== 'crunchyroll.com' && !host.endsWith('.crunchyroll.com')) continue;
-      return url.href;
-    } catch {
-      continue;
-    }
+    const url = safeCrunchyrollUrl(link.url);
+    if (url) return url;
   }
   return null;
 }
@@ -227,7 +234,7 @@ export function describeAiredEpisode(item: AiringItem): AiredMessage {
     title: `Salió el ep ${item.episode} de ${nameOf(item)}`,
     message: 'Salió en Japón.',
     animeId: item.media.id,
-    cover: item.media.coverImage?.large ?? null,
+    cover: anilistImage(item.media.coverImage?.large),
     crunchyrollUrl: crunchyrollLink(item.media.externalLinks),
     scheduleIds: [item.id],
   };
@@ -254,7 +261,7 @@ export function describeAiredNotification(notification: AiredNotification | null
       title: `Salieron ${episodes} episodios de ${animes} ${animes === 1 ? 'anime' : 'animes'}`,
       message: `${listNames(items)}. Salieron en Japón.`,
       animeId: single ? single.media.id : null,
-      cover: single?.media.coverImage?.large ?? null,
+      cover: anilistImage(single?.media.coverImage?.large),
       crunchyrollUrl: single ? crunchyrollLink(single.media.externalLinks) : null,
       scheduleIds: items.map((i) => i.id),
     },

@@ -293,6 +293,30 @@ describe('clic en el aviso', () => {
     await onNotificationButton('airing:1:5:108', 0);
     expect(create).toHaveBeenCalledTimes(1);
   });
+  it('"Ver en Crunchyroll" no abre links guardados con puerto, credenciales u otro dominio', async () => {
+    const create = vi.spyOn(fakeBrowser.tabs, 'create');
+    const bad = [
+      'https://www.crunchyroll.com:8443/x',
+      'https://user:pw@www.crunchyroll.com/x',
+      'https://user@www.crunchyroll.com/x',
+      'http://www.crunchyroll.com/x',
+      'https://crunchyroll.com.evil.example/x',
+      'javascript:alert(1)',
+    ];
+    await fakeBrowser.storage.session.set({ airingLinks: Object.fromEntries(bad.map((url, i) => [`airing:1:5:${i}`, url])) });
+    for (let i = 0; i < bad.length; i++) await onNotificationButton(`airing:1:5:${i}`, 0);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('una portada que no es de AniList no se usa: va el ícono', async () => {
+    await login();
+    await storage.setAiring(1, { currentIds: [6], currentAt: NOW, lastCheckedAt: NOW - 30 * MIN, notified: [] });
+    const item = ep(3, 6, MIN);
+    item.media.coverImage = { large: 'https://evil.example/c.jpg', color: null };
+    aired = [item];
+    expect(await settle(checkNewEpisodes(NOW))).toEqual({ outcome: 'checked', shown: 1 });
+    expect(created[0]!.options.iconUrl).toMatch(/\/icon\/128\.png$/);
+  });
 });
 
 describe('interruptor del popup', () => {
