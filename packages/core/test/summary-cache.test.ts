@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   SUMMARY_CURRENT_MAX_AGE_MS,
   SUMMARY_MEDIA_MAX_AGE_MS,
+  SUMMARY_CACHE_PREFIX,
+  SUMMARY_MEDIA_MAX,
   addToMediaCache,
+  clearSummaryCache,
   mergeYearActivities,
   missingMediaIds,
   refreshCursor,
@@ -73,6 +76,52 @@ describe('caché del año', () => {
     const entries = [1, 2, 3, 4, 5].map((mediaId) => ({ mediaId, status: 'COMPLETED', score: 80, completedAt: null }));
     const s = summarizeYear(yearCacheTotals(cache), entries, []);
     expect(s.completed.map((c) => [c.mediaId, c.date])).toEqual([[5, { year: 2025, month: 12, day: 31 }]]);
+  });
+
+  it('Revisor: horas ≥ 1e14 ms y minutos imposibles se descartan', () => {
+    const good = json(serializeYearCache(yearCacheAfterRead(2025, { activities: [a(1, ar(2025, 3, 1))], cursor: null, done: true }, NOW, 2026))) as Record<string, unknown>;
+    expect(parseYearCache({ ...good, savedAt: Number.MAX_SAFE_INTEGER }, 2025)).toBeNull();
+    expect(parseYearCache({ ...good, savedAt: 1e14 }, 2025)).toBeNull();
+    expect(parseYearCache({ ...good, savedAt: 1e14 - 1 }, 2025)).not.toBeNull();
+
+    const current = json(serializeYearCache(yearCacheAfterRead(2026, { activities: [], cursor: { at: ar(2026, 3, 1), ids: [1] }, done: false }, NOW, 2026))) as Record<string, unknown>;
+    expect(parseYearCache({ ...current, cursor: { at: Number.MAX_SAFE_INTEGER, ids: [1] } }, 2026)).toMatchObject({ cursor: null });
+
+    const totals = good.totals as Record<string, unknown>;
+    const row = { mediaId: 5, month: 3, approximate: false, burst: false };
+    const rows = [
+      { ...row, episodes: 2, minutes: 2880 }, // 2 × 1440: el máximo posible
+      { ...row, episodes: 2, minutes: 2881 },
+      { ...row, episodes: 0, minutes: 1 },
+      { ...row, episodes: 1, minutes: 1e300 },
+      { ...row, episodes: 1, minutes: 12.5 },
+    ];
+    const parsed = parseYearCache({ ...good, totals: { ...totals, rows } }, 2025)!;
+    expect(parsed.kind === 'totals' && parsed.totals.rows).toEqual([rows[0]]);
+  });
+
+  it('borra todas las claves del resumen (cerrar o cambiar de sesión) y ninguna otra', () => {
+    const store = new Map<string, string>([
+      [summaryCacheKey(42, 2025), '{}'],
+      [summaryCacheKey(42, 2026), '{}'],
+      [summaryMediaCacheKey(42), '{}'],
+      [summaryCacheKey(7, 2026), '{}'],
+      ['anime-tracker.resumen.v2.42.2026', '{}'],
+      ['anime-tracker.auth', 'x'],
+      ['anime-tracker.radar.v1.42', 'x'],
+      ['otra-app.resumen.v1', 'x'],
+    ]);
+    const storage = {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      removeItem: (k: string) => void store.delete(k),
+    };
+    expect(clearSummaryCache(storage)).toBe(5);
+    expect([...store.keys()]).toEqual(['anime-tracker.auth', 'anime-tracker.radar.v1.42', 'otra-app.resumen.v1']);
+    expect(clearSummaryCache(storage)).toBe(0);
+    expect(summaryCacheKey(42, 2026).startsWith(SUMMARY_CACHE_PREFIX)).toBe(true);
   });
 
   it('año pasado leído entero: solo los totales, para siempre', () => {
@@ -201,5 +250,16 @@ describe('caché de medias (30 días)', () => {
     expect(Object.keys(cache.items)).toEqual(['1']);
     expect(cache.items[1]!.media).toMatchObject({ cover: null, color: null });
     expect(parseMediaCache({ v: 2, items: {} }, NOW).items).toEqual({});
+  });
+
+  it(`Revisor: al leer también hay tope de ${SUMMARY_MEDIA_MAX}, y quedan las más nuevas`, () => {
+    const items: Record<number, unknown> = {};
+    // 3.100 medias: la id más alta es la más nueva.
+    for (let id = 1; id <= SUMMARY_MEDIA_MAX + 100; id++) items[id] = { media: media(id), at: NOW - (SUMMARY_MEDIA_MAX + 100 - id) * 1000 };
+    const cache = parseMediaCache({ v: 1, items }, NOW);
+    const ids = Object.keys(cache.items).map(Number);
+    expect(ids).toHaveLength(SUMMARY_MEDIA_MAX);
+    expect(Math.min(...ids)).toBe(101);
+    expect(Math.max(...ids)).toBe(SUMMARY_MEDIA_MAX + 100);
   });
 });
