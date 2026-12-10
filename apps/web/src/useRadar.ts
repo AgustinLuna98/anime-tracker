@@ -35,6 +35,16 @@ export function useRadarBackgroundScan(
   const watchingFetching = useIsFetching({ queryKey: ['watching', userId] });
   const novedadesFetching = useIsFetching({ queryKey: ['novedades', userId] });
   const attemptedForUser = useRef<number | null>(null);
+  const unmountController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    unmountController.current = controller;
+    return () => {
+      controller.abort();
+      if (unmountController.current === controller) unmountController.current = null;
+    };
+  }, [userId, token]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -47,8 +57,9 @@ export function useRadarBackgroundScan(
       return;
     }
 
-    const controller = new AbortController();
     const timer = setTimeout(() => {
+      const controller = unmountController.current;
+      if (!controller || controller.signal.aborted) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       attemptedForUser.current = userId;
       void runRadarScan(userId, token, queryClient, { signal: controller.signal }).catch(() => {
@@ -58,7 +69,6 @@ export function useRadarBackgroundScan(
 
     return () => {
       clearTimeout(timer);
-      controller.abort();
     };
   }, [enabled, userId, token, watchingFetching, novedadesFetching, seconds, delayMs, queryClient]);
 }

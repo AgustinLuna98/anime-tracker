@@ -8,11 +8,13 @@ import { readNovedadesState } from '../novedades.ts';
 import {
   RADAR_OWNED_TTL_MS,
   clearRadarCache,
+  planFromRadar,
   radarNoticeToNovedad,
   radarQueryKey,
   readOwnedIdsForRadar,
   readRadarCache,
   runRadarScan,
+  sanitizeRadarItem,
   saveOwnedIdsForRadar,
   writeRadarCache,
 } from '../radar.ts';
@@ -248,6 +250,31 @@ describe('capa de caché y sincronización del radar', () => {
       radarNoticeToNovedad({ item: makeRadarItem({ id: -1, title: 'Inválido' }), etapa: 'anunciada', at: NOW_MS }, NOW_MS),
     ).toBeNull();
   });
+
+  it('reusa radarColor del core, rechaza mediaId inválido en planFromRadar y no persiste si el signal se abortó', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    expect(sanitizeRadarItem(makeRadarItem({ id: 600, title: 'Color 5', color: '#12345' }))?.color).toBeNull();
+    expect(sanitizeRadarItem(makeRadarItem({ id: 600, title: 'Color 7', color: '#1234567' }))?.color).toBeNull();
+    expect(sanitizeRadarItem(makeRadarItem({ id: 600, title: 'Color 6', color: '#4fa3ff' }))?.color).toBe('#4fa3ff');
+
+    await expect(planFromRadar('tok', 7, 0, client, NOW_MS)).rejects.toThrow();
+    await expect(planFromRadar('tok', 7, -5, client, NOW_MS)).rejects.toThrow();
+    await expect(planFromRadar('tok', 7, 1.5, client, NOW_MS)).rejects.toThrow();
+    expect(core.addToPlanning).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    const item = makeRadarItem({ id: 601, title: 'Aborted Sequel' });
+    vi.mocked(core.scanRadar).mockImplementationOnce(async () => {
+      controller.abort();
+      return { done: true, items: [item], requests: 1 };
+    });
+
+    const result = await runRadarScan(7, 'tok', client, { now: NOW_MS, signal: controller.signal });
+    expect(result.scanned).toBe(false);
+    expect(readRadarCache(7).items).toEqual([]);
+    expect(readNovedadesState(7, NOW_MS).items).toEqual([]);
+  });
 });
 
 describe('RadarSection UI y escaneo automático', () => {
@@ -390,6 +417,59 @@ describe('RadarSection UI y escaneo automático', () => {
       const refreshBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Revisar secuelas ahora"]')!;
       expect(refreshBtn.disabled).toBe(true);
       expect(refreshBtn.textContent).toContain('9 s');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('no aborta un escaneo en curso si watching vuelve a fetchear, pero sí aborta al desmontar', async () => {
+    vi.useFakeTimers();
+    try {
+      let capturedSignal: AbortSignal | undefined;
+      vi.mocked(core.scanRadar).mockImplementationOnce(async (_tok, _uid, opts) => {
+        capturedSignal = opts?.signal;
+        return new Promise(() => {});
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      function Harness() {
+        useRadarBackgroundScan(7, 'tok', { delayMs: 100 });
+        return null;
+      }
+
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <Harness />
+          </QueryClientProvider>,
+        );
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(120);
+      });
+      expect(core.scanRadar).toHaveBeenCalledTimes(1);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Un refetch posterior de watching no debe abortar el escaneo ya iniciado
+      let resolveWatching!: () => void;
+      const watchingPromise = client.fetchQuery({
+        queryKey: ['watching', 7],
+        queryFn: () => new Promise<[]>((resolve) => { resolveWatching = () => resolve([]); }),
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Al desmontar sí se aborta el escaneo en curso
+      await act(async () => {
+        root.unmount();
+      });
+      expect(capturedSignal?.aborted).toBe(true);
+
+      resolveWatching();
+      await watchingPromise;
     } finally {
       vi.useRealTimers();
     }
