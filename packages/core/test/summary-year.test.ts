@@ -56,6 +56,15 @@ describe('parseActivityProgress y activityLastEpisode', () => {
     expect(parseActivityProgress('1.5')).toBe(0);
     expect(parseActivityProgress('1 - 99999999999')).toBe(0);
     expect(parseActivityProgress(42 as never)).toBe(0);
+    // QA SUM-2: AniList numera desde 1; "0" no es un episodio visto.
+    expect(parseActivityProgress('0')).toBe(0);
+    expect(parseActivityProgress('0 - 5')).toBe(0);
+    expect(parseActivityProgress('3 - 0')).toBe(0);
+    expect(parseActivityProgress('00')).toBe(0);
+    expect(activityLastEpisode('0')).toBeNull();
+    expect(countActivities([watched(1, '0', ar(2026, 3, 1))])[0]).toMatchObject({ episodes: 0, minutes: 0 });
+    // Un "0" antes no cuenta como origen: el completed sin episodios marcados sigue siendo ráfaga.
+    expect(countActivities([watched(1, '0', ar(2026, 3, 1)), act(1, 'completed', null, ar(2026, 3, 2))])[1]).toMatchObject({ episodes: 12, burst: true });
   });
 
   it('el último episodio marcado', () => {

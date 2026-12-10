@@ -42,10 +42,11 @@ export const MAX_EPISODE_NUMBER = 100_000;
 
 const episodeNumber = (text: string | undefined): number | null => {
   const n = Number(text);
-  return Number.isSafeInteger(n) && n >= 0 && n <= MAX_EPISODE_NUMBER ? n : null;
+  // AniList numera desde 1: "0" no es un episodio visto.
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_EPISODE_NUMBER ? n : null;
 };
 
-/** Cuántos episodios dice `progress`: "7" → 1, "1 - 5" → 5, vacío o roto → 0. */
+/** Cuántos episodios dice `progress`: "7" → 1, "1 - 5" → 5, "0", vacío o roto → 0. */
 export function parseActivityProgress(progress: string | null | undefined): number {
   const text = typeof progress === 'string' ? progress.trim() : '';
   const range = /^(\d{1,6})\s*-\s*(\d{1,6})$/.exec(text);
