@@ -19,7 +19,7 @@ const ar = (y: number, m: number, d: number, h = 12, min = 0) => Date.UTC(y, m -
 
 let nextId = 1;
 function act(mediaId: number, status: string, progress: string | null, createdAt: number, extra: Partial<YearActivity> = {}): YearActivity {
-  return { id: nextId++, mediaId, status, progress, createdAt, episodes: 12, duration: 24, ...extra };
+  return { id: nextId++, mediaId, status, progress, createdAt, episodes: 12, duration: 24, format: 'TV', ...extra };
 }
 const watched = (mediaId: number, progress: string, at: number, extra: Partial<YearActivity> = {}) =>
   act(mediaId, 'watched episode', progress, at, extra);
@@ -79,13 +79,43 @@ describe('countActivities', () => {
   it('completar sin episodios marcados antes cuenta la serie entera, siempre como ráfaga', () => {
     const counted = countActivities([act(1, 'completed', null, ar(2026, 3, 2), { episodes: 24 })]);
     expect(counted[0]).toMatchObject({ episodes: 24, burst: true });
-    // "Ya lo vi" desde cero con una serie corta: también ráfaga, aunque sea < 13.
-    for (const episodes of [12, 3, 1]) {
+    // "Ya lo vi" desde cero con una serie corta (2+ episodios): también ráfaga, aunque sea < 13.
+    for (const episodes of [12, 3, 2]) {
       expect(countActivities([act(1, 'completed', null, ar(2026, 3, 2), { episodes })])[0]).toMatchObject({ episodes, burst: true });
     }
     expect(countActivities([act(1, 'rewatched', null, ar(2026, 3, 2), { episodes: 12 })])[0]!.burst).toBe(true);
     // Con episodios marcados antes en el año, lo que faltaba no es ráfaga.
     expect(countActivities([watched(1, '1', ar(2026, 3, 1)), act(1, 'completed', null, ar(2026, 3, 2))])[1]).toMatchObject({ episodes: 11, burst: false });
+  });
+
+  it('QA SUM-1: película u OVA de 1 episodio completada sin "watched" antes cuenta normal, no ráfaga', () => {
+    const movie = act(1, 'completed', null, ar(2025, 4, 5), { episodes: 1, duration: 121, format: 'MOVIE' });
+    const ova = act(2, 'completed', null, ar(2025, 6, 7), { episodes: 1, duration: 30, format: 'OVA' });
+    const noTotal = act(3, 'completed', null, ar(2025, 8, 9), { episodes: null, duration: 105, format: 'MOVIE' });
+    const rewatched = act(4, 'rewatched', null, ar(2025, 9, 1), { episodes: 1, duration: 90, format: 'MOVIE' });
+    expect(countActivities([movie, ova, noTotal, rewatched]).map((c) => [c.mediaId, c.episodes, c.minutes, c.burst, c.completes])).toEqual([
+      [1, 1, 121, false, true],
+      [2, 1, 30, false, true],
+      [3, 1, 105, false, true],
+      [4, 1, 90, false, true],
+    ]);
+    // Entran por defecto al resumen: episodios, horas, meses y géneros.
+    const s = buildYearSummary([movie, ova, noTotal], [], [media(1, { genres: ['Drama'] }), media(2), media(3)], 2025);
+    expect(s).toMatchObject({ episodes: 3, minutes: 256, approximate: false, bursts: { episodes: 0, minutes: 0 } });
+    expect(s.months.filter((m) => m.episodes).map((m) => m.month)).toEqual([4, 6, 8]);
+    expect(s.genres.map((g) => g.name)).toEqual(['Action', 'Drama']);
+    // Película sin duración: 24 min "aprox.", tampoco ráfaga.
+    expect(countActivities([act(5, 'completed', null, ar(2025, 4, 5), { episodes: 1, duration: null, format: 'MOVIE' })])[0]).toMatchObject({ episodes: 1, minutes: 24, approximate: true, burst: false });
+  });
+
+  it('QA SUM-1: lo que no es película y no tiene total sigue sumando 0; 2+ episodios sin origen sigue siendo ráfaga', () => {
+    expect(countActivities([act(1, 'completed', null, ar(2025, 4, 5), { episodes: null, format: 'TV' })])[0]).toMatchObject({ episodes: 0, burst: false });
+    expect(countActivities([act(1, 'completed', null, ar(2025, 4, 5), { episodes: null, format: null })])[0]).toMatchObject({ episodes: 0, burst: false });
+    expect(countActivities([act(1, 'completed', null, ar(2025, 4, 5), { episodes: 2, format: 'OVA' })])[0]).toMatchObject({ episodes: 2, burst: true });
+    expect(countActivities([act(1, 'completed', null, ar(2025, 4, 5), { episodes: 2, format: 'MOVIE' })])[0]).toMatchObject({ episodes: 2, burst: true });
+    // Muchas películas el mismo día siguen cayendo por el tope diario (> 40 episodios).
+    const imported = Array.from({ length: 41 }, (_, i) => act(100 + i, 'completed', null, ar(2025, 4, 5, 10), { episodes: 1, format: 'MOVIE' }));
+    expect(countActivities(imported).every((c) => c.burst)).toBe(true);
   });
 
   it('vio 1–11 en diciembre y terminó en enero: enero no se infla con 12 episodios', () => {

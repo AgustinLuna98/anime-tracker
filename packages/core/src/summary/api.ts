@@ -44,6 +44,7 @@ export function parseYearActivity(v: unknown): YearActivity | null {
     createdAt,
     episodes: intIn(source.episodes, 1, 100_000),
     duration: intIn(source.duration, 1, 1_440),
+    format: typeof source.format === 'string' && /^[A-Z_]{1,20}$/.test(source.format) ? source.format : null,
   };
 }
 
@@ -122,7 +123,7 @@ export const YEAR_ACTIVITIES_QUERY = /* GraphQL */ `
           status
           progress
           createdAt
-          media { id episodes duration }
+          media { id episodes duration format }
         }
       }
     }

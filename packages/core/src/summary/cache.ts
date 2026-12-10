@@ -51,8 +51,8 @@ export function clearSummaryCache(store: SummaryCacheStorage): number {
   return keys.length;
 }
 
-/** [id, mediaId, status, progress, createdAt, episodes, duration]: ~3 veces menos que un objeto. */
-type CompactActivity = [number, number, string, string | null, number, number | null, number | null];
+/** [id, mediaId, status, progress, createdAt, episodes, duration, format]: ~3 veces menos que un objeto. */
+type CompactActivity = [number, number, string, string | null, number, number | null, number | null, string | null];
 
 export type YearCache =
   | { kind: 'totals'; year: number; savedAt: number; totals: YearTotals }
@@ -71,7 +71,7 @@ export function serializeYearCache(cache: YearCache): unknown {
   return {
     v: 1,
     ...rest,
-    activities: activities.map((a): CompactActivity => [a.id, a.mediaId, a.status, a.progress, a.createdAt, a.episodes, a.duration]),
+    activities: activities.map((a): CompactActivity => [a.id, a.mediaId, a.status, a.progress, a.createdAt, a.episodes, a.duration, a.format]),
   };
 }
 
@@ -123,8 +123,9 @@ export function parseYearCache(raw: unknown, year: number): YearCache | null {
   const activities: YearActivity[] = [];
   for (const t of raw.activities.slice(0, SUMMARY_ACTIVITIES_MAX)) {
     if (!Array.isArray(t)) continue;
-    const [id, mediaId, status, progress, createdAt, episodes, duration] = t as unknown[];
-    const a = parseYearActivity({ id, mediaId, status, progress, createdAt, episodes, duration });
+    // Sin el 8.º elemento (formato), queda null.
+    const [id, mediaId, status, progress, createdAt, episodes, duration, format] = t as unknown[];
+    const a = parseYearActivity({ id, mediaId, status, progress, createdAt, episodes, duration, format });
     if (a) activities.push(a);
   }
   return {

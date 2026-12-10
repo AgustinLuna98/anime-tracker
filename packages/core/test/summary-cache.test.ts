@@ -37,6 +37,7 @@ const a = (id: number, createdAt: number, extra: Partial<YearActivity> = {}): Ye
   createdAt,
   episodes: 12,
   duration: 24,
+  format: 'TV',
   ...extra,
 });
 const media = (id: number, extra: Partial<SummaryMedia> = {}): SummaryMedia => ({
@@ -61,9 +62,23 @@ describe('caché del año', () => {
     const cache = yearCacheAfterRead(2026, read, NOW, 2026);
     expect(cache.kind).toBe('activities');
     const stored = json(serializeYearCache(cache));
-    expect((stored as { activities: unknown[] }).activities[0]).toEqual([1, 101, 'watched episode', '1 - 2', ar(2026, 3, 1), 12, 24]);
+    expect((stored as { activities: unknown[] }).activities[0]).toEqual([1, 101, 'watched episode', '1 - 2', ar(2026, 3, 1), 12, 24, 'TV']);
     expect(parseYearCache(stored, 2026)).toEqual(cache);
     expect(yearCacheTotals(cache)).toEqual(yearTotals(read.activities, 2026));
+  });
+
+  it('el formato (para las películas) va en la caché; las tuplas viejas sin formato quedan en null', () => {
+    const movie = a(1, ar(2026, 3, 1), { status: 'completed', progress: null, episodes: null, duration: 110, format: 'MOVIE' });
+    const cache = yearCacheAfterRead(2026, { activities: [movie], cursor: null, done: true }, NOW, 2026);
+    const stored = json(serializeYearCache(cache)) as Record<string, unknown>;
+    const parsed = parseYearCache(stored, 2026)!;
+    expect(parsed.kind === 'activities' && parsed.activities).toEqual([movie]);
+    // La película sin total cuenta 1 episodio normal también desde la caché.
+    expect(yearCacheTotals(parsed).rows).toEqual([{ mediaId: 101, month: 3, episodes: 1, minutes: 110, approximate: false, burst: false }]);
+    const old = parseYearCache({ ...stored, activities: [[2, 102, 'watched episode', '1', ar(2026, 3, 2), 12, 24]] }, 2026)!;
+    expect(old.kind === 'activities' && old.activities[0]!.format).toBeNull();
+    const bad = parseYearCache({ ...stored, activities: [[2, 102, 'watched episode', '1', ar(2026, 3, 2), 12, 24, '<b>']] }, 2026)!;
+    expect(bad.kind === 'activities' && bad.activities[0]!.format).toBeNull();
   });
 
   it('completedAt enorme o de otro año en la caché se descarta: el resumen no tira RangeError', () => {

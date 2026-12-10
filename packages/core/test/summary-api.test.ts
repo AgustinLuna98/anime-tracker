@@ -47,7 +47,7 @@ interface RawActivity {
   status: string;
   progress: string | null;
   createdAt: number;
-  media: { id: number; episodes: number | null; duration: number | null };
+  media: { id: number; episodes: number | null; duration: number | null; format?: unknown };
 }
 
 const raw = (id: number, createdAt: number, extra: Partial<RawActivity> = {}): RawActivity => ({
@@ -55,7 +55,7 @@ const raw = (id: number, createdAt: number, extra: Partial<RawActivity> = {}): R
   status: 'watched episode',
   progress: String(id),
   createdAt,
-  media: { id: 100 + (id % 5), episodes: 12, duration: 24 },
+  media: { id: 100 + (id % 5), episodes: 12, duration: 24, format: 'TV' },
   ...extra,
 });
 
@@ -93,11 +93,11 @@ describe('readYearActivities', () => {
     expect(start).toBe(ar(2026, 1, 1, 0));
     expect(end).toBe(ar(2027, 1, 1, 0));
     expect(bodies()[0]!.variables).toEqual({ userId: 7, from: start - 1, to: end, perPage: 50 });
-    for (const field of ['page: 1', 'type: ANIME_LIST', 'createdAt_greater: $from', 'createdAt_lesser: $to', 'id_not_in: $skip', 'sort: ID', '... on ListActivity', 'media { id episodes duration }']) {
+    for (const field of ['page: 1', 'type: ANIME_LIST', 'createdAt_greater: $from', 'createdAt_lesser: $to', 'id_not_in: $skip', 'sort: ID', '... on ListActivity', 'media { id episodes duration format }']) {
       expect(YEAR_ACTIVITIES_QUERY).toContain(field);
     }
     expect(result).toEqual({
-      activities: [{ id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 3, 1), episodes: 12, duration: 24 }],
+      activities: [{ id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 3, 1), episodes: 12, duration: 24, format: 'TV' }],
       cursor: { at: ar(2026, 3, 1), ids: [1] },
       done: true,
       requests: 1,
@@ -173,12 +173,16 @@ describe('readYearActivities', () => {
       raw(2, ar(2026, 3, 2), { media: { id: -3, episodes: 12, duration: 24 } }),
       { ...raw(3, ar(2026, 3, 3)), id: 1.5 },
       raw(4, ar(2026, 3, 4), { status: '' }),
-      raw(5, ar(2026, 3, 5), { media: { id: 9, episodes: -2, duration: 99999 } }),
+      raw(5, ar(2026, 3, 5), { media: { id: 9, episodes: -2, duration: 99999, format: 'movie<script>' } }),
+      raw(6, ar(2026, 3, 6), { media: { id: 10, episodes: null, duration: 110, format: 'MOVIE' } }),
+      raw(7, ar(2026, 3, 7), { media: { id: 11, episodes: 1, duration: 30, format: 42 } }),
     ]);
     const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW }));
-    expect(r.activities.map((a) => [a.id, a.mediaId, a.episodes, a.duration])).toEqual([
-      [1, 101, 12, 24],
-      [5, 9, null, null],
+    expect(r.activities.map((a) => [a.id, a.mediaId, a.episodes, a.duration, a.format])).toEqual([
+      [1, 101, 12, 24, 'TV'],
+      [5, 9, null, null, null],
+      [6, 10, null, 110, 'MOVIE'],
+      [7, 11, 1, 30, null],
     ]);
   });
 
@@ -191,7 +195,7 @@ describe('readYearActivities', () => {
 
   it('refrescar relee el último día y junta por id (AniList actualiza el rango de una actividad)', async () => {
     const saved: YearActivity[] = [
-      { id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 12, 8, 10), episodes: 12, duration: 24 },
+      { id: 1, mediaId: 101, status: 'watched episode', progress: '1', createdAt: ar(2026, 12, 8, 10), episodes: 12, duration: 24, format: 'TV' },
     ];
     serveActivities([raw(1, ar(2026, 12, 8, 10), { progress: '1 - 3' }), raw(2, ar(2026, 12, 9, 9))]);
     const cursor = refreshCursor({ at: ar(2026, 12, 8, 10), ids: [1] });
