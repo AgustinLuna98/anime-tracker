@@ -1,3 +1,11 @@
+import {
+  AIRING_ALARM,
+  checkNewEpisodes,
+  ensureAiringAlarm,
+  onNotificationButton,
+  onNotificationClicked,
+  onNotificationClosed,
+} from '../lib/airing-notify.ts';
 import { handleMessage } from '../lib/background-handler.ts';
 import { startCrunchyrollTokenCapture } from '../lib/crunchyroll-api.ts';
 import { dropLegacyData } from '../lib/storage.ts';
@@ -14,6 +22,15 @@ export default defineBackground(() => {
     setAccessLevel?: (o: { accessLevel: 'TRUSTED_CONTEXTS' }) => Promise<void>;
   };
   void local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => undefined);
+
+  // Fase 7: avisos de episodios nuevos, cada 30 minutos (solo con el navegador abierto).
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === AIRING_ALARM) void checkNewEpisodes().catch(() => undefined);
+  });
+  browser.notifications.onClicked.addListener((id) => void onNotificationClicked(id).catch(() => undefined));
+  browser.notifications.onButtonClicked?.addListener((id, index) => void onNotificationButton(id, index).catch(() => undefined));
+  browser.notifications.onClosed.addListener((id) => void onNotificationClosed(id).catch(() => undefined));
+  void ensureAiringAlarm().catch(() => undefined);
 
   const ctx = { runtimeId: browser.runtime.id, popupUrl: browser.runtime.getURL('/popup.html') };
   browser.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {

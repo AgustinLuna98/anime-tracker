@@ -1,4 +1,4 @@
-import type { EpisodeHint } from '@anime-tracker/core';
+import { parseAiredState, type AiredCheckState, type EpisodeHint } from '@anime-tracker/core';
 import type { TrackEvent } from './messages.ts';
 
 /*
@@ -221,6 +221,10 @@ interface ViewerShape {
   done: string[];
   /** Episodios para reintentar cuando AniList vuelva, por doneKey. */
   retries: Record<string, PendingRetry>;
+  /** Avisos de episodios nuevos: lista "Viendo" y qué ya se avisó (fase 7). */
+  airing: StoredAiring;
+  /** Apagaste los avisos (sin esto, están prendidos). */
+  airingOff: boolean;
 }
 
 const keyOf = (viewerId: number, field: keyof ViewerShape) => `u${viewerId}:${field}`;
@@ -315,3 +319,41 @@ export function removeRetry(viewerId: number, doneKey: string): Promise<void> {
 
 export const clearMappings = (viewerId: number) =>
   browser.storage.local.remove([keyOf(viewerId, 'mappings'), keyOf(viewerId, 'unmatched'), keyOf(viewerId, 'retries')]);
+
+// ---------------------------------------------------------------- avisos de episodios nuevos
+
+export interface StoredAiring extends AiredCheckState {
+  /** Ids de la lista "Viendo" (CURRENT) y cuándo se leyeron (ms; 0 = nunca). */
+  currentIds: number[];
+  currentAt: number;
+}
+
+/** El estado de los avisos de esa cuenta, validado. */
+export async function getAiring(viewerId: number): Promise<StoredAiring> {
+  const raw = (await read(viewerId, 'airing')) as Partial<StoredAiring> | undefined;
+  const ids = Array.isArray(raw?.currentIds) ? raw.currentIds.filter((id) => Number.isInteger(id) && id > 0) : [];
+  const currentAt = typeof raw?.currentAt === 'number' && Number.isFinite(raw.currentAt) ? raw.currentAt : 0;
+  return { ...parseAiredState(raw), currentIds: ids, currentAt };
+}
+
+export function setAiring(viewerId: number, airing: StoredAiring): Promise<void> {
+  return update(viewerId, 'airing', () => airing);
+}
+
+/** Los avisos están prendidos para esa cuenta (por defecto, sí). */
+export async function isAiringOn(viewerId: number): Promise<boolean> {
+  return (await read(viewerId, 'airingOff')) !== true;
+}
+
+/**
+ * Prende o apaga los avisos. Al prenderlos se empieza desde ahora: lo que salió mientras
+ * estaban apagados no se avisa de golpe.
+ */
+export async function setAiringOn(viewerId: number, on: boolean, now = Date.now()): Promise<void> {
+  const wasOn = await isAiringOn(viewerId);
+  await update(viewerId, 'airingOff', () => !on);
+  if (on && !wasOn) {
+    const airing = await getAiring(viewerId);
+    await setAiring(viewerId, { ...airing, lastCheckedAt: now });
+  }
+}

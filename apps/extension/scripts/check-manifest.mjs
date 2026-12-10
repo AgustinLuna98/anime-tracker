@@ -24,6 +24,11 @@ for (const s of scripts) {
     if (m === '<all_urls>' || m.startsWith('*://') || m.includes('://*/')) errors.push(`patrón demasiado amplio: ${m}`);
   }
 }
+// Solo los permisos aprobados (alarms + notifications: avisos de la fase 7).
+const ALLOWED_PERMISSIONS = ['alarms', 'notifications', 'storage', 'webRequest'];
+const permissions = [...(manifest.permissions ?? [])].sort();
+if (JSON.stringify(permissions) !== JSON.stringify(ALLOWED_PERMISSIONS)) errors.push(`permisos no previstos: ${JSON.stringify(permissions)}`);
+if (manifest.optional_permissions?.length) errors.push('no debe pedir permisos opcionales');
 const hosts = manifest.host_permissions ?? [];
 if (hosts.some((h) => h.includes('netflix'))) errors.push('Netflix no necesita permiso de host');
 if (hosts.includes('<all_urls>')) errors.push('permiso de host <all_urls>');
