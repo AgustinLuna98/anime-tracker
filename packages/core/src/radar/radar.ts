@@ -121,7 +121,7 @@ export function mergeRadarItems(a: readonly RadarItem[], b: readonly RadarItem[]
  * ningún estado. Solo relaciones directas: si terminaste T1 y no viste T2, sale T2, no T3.
  */
 export function findSequelAlerts(
-  list: Iterable<{ mediaId: number }>,
+  list: Iterable<{ mediaId: number; status?: string }>,
   completed: readonly RadarSourceMedia[],
 ): RadarItem[] {
   const owned = new Set<number>();
