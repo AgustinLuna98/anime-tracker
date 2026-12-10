@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import { clearSeasonCache } from './calendar.ts';
+import { clearNovedadesCache } from './novedades.ts';
 import AnimeDetailSheet from './components/AnimeDetailSheet.tsx';
 import Calendar from './components/Calendar.tsx';
 import Completed from './components/Completed.tsx';
@@ -33,6 +34,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
       if (session) {
         abortAniListRequests(session.token);
         clearSeasonCache();
+        clearNovedadesCache();
       }
       if (!current) closeAnime();
       queryClient.clear();
