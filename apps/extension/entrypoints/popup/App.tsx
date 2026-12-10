@@ -78,6 +78,8 @@ function AiringToggle({ enabled, onChange }: { enabled: boolean; onChange: () =>
             setBusy(true);
             void send({ type: 'set-airing', enabled: e.target.checked })
               .then(onChange)
+              // Si el fondo no responde, el interruptor queda como estaba y se puede reintentar.
+              .catch(() => undefined)
               .finally(() => setBusy(false));
           }}
         />
