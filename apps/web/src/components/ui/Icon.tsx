@@ -19,6 +19,7 @@ const paths = {
   edit: 'm14 5 5 5m-3-7 5 5-12 12-6 1 1-6z',
   pause: 'M8 5v14M16 5v14',
   search: 'M11 19a8 8 0 100-16 8 8 0 000 16z m10 2-4.35-4.35',
+  summary: 'M5 19v-7 M12 19V5 M19 19v-10',
   close: 'M18 6 6 18M6 6l12 12',
   external: 'M14 5h5v5 M10 14 19 5 M19 14v5H5V5h5',
 };

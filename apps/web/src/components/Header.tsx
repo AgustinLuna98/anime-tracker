@@ -4,7 +4,7 @@ import { useSession } from '../session.tsx';
 import NovedadesBell from './NovedadesBell.tsx';
 import Icon from './ui/Icon.tsx';
 
-function Navigation({ screen, onTab, mobile }: { screen: Screen; onTab: (tab: Tab) => void; mobile?: boolean }) {
+function Navigation({ screen, onTab, mobile }: { screen: Screen | null; onTab: (tab: Tab) => void; mobile?: boolean }) {
   return <nav aria-label="Navegación principal" className={mobile
     ? 'fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-bg/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden'
     : 'hidden h-full items-center gap-2 md:flex'}>
@@ -16,7 +16,19 @@ function Navigation({ screen, onTab, mobile }: { screen: Screen; onTab: (tab: Ta
   </nav>;
 }
 
-export default function Header({ tab, onTab, onLogout }: { tab: Screen; onTab: (screen: Screen) => void; onLogout: () => void }) {
+export default function Header({
+  tab,
+  inSummary = false,
+  onTab,
+  onOpenSummary,
+  onLogout,
+}: {
+  tab: Screen;
+  inSummary?: boolean;
+  onTab: (screen: Screen) => void;
+  onOpenSummary: () => void;
+  onLogout: () => void;
+}) {
   const { viewer } = useSession();
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -39,7 +51,7 @@ export default function Header({ tab, onTab, onLogout }: { tab: Screen; onTab: (
           <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-9 rounded-xl border border-line" />
           Anime Tracker
         </button>
-        <Navigation screen={tab} onTab={onTab} />
+        <Navigation screen={inSummary ? null : tab} onTab={onTab} />
         <div className="flex items-center gap-1.5">
           <NovedadesBell onOpenCalendar={() => onTab('calendar')} />
           <div className="relative" ref={container}
@@ -52,17 +64,28 @@ export default function Header({ tab, onTab, onLogout }: { tab: Screen; onTab: (
             <span className="hidden max-w-32 truncate text-sm md:inline">{viewer.name}</span>
             <Icon name="down" className="size-4 text-muted" />
           </button>
-          {open && <div id={menuId} className="absolute right-0 top-full mt-1 w-48 rounded-2xl border border-line bg-surface p-1.5 shadow-lg">
-            {(['import', 'settings', 'logout'] as const).map((item, i) => <button type="button" key={item}
+          {open && <div id={menuId} className="absolute right-0 top-full mt-1 w-52 rounded-2xl border border-line bg-surface p-1.5 shadow-lg">
+            {([
+              { id: 'summary', label: 'Tu año en anime' },
+              { id: 'import', label: 'Importar' },
+              { id: 'settings', label: 'Ajustes' },
+              { id: 'logout', label: 'Salir' },
+            ] as const).map((item) => <button type="button" key={item.id}
               className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm hover:bg-surface-2"
-              onClick={() => { setOpen(false); toggle.current?.focus(); if (item === 'logout') onLogout(); else onTab(item); }}>
-              <Icon name={item} className="size-4 text-muted" />{['Importar', 'Ajustes', 'Salir'][i]}
+              onClick={() => {
+                setOpen(false);
+                toggle.current?.focus();
+                if (item.id === 'logout') onLogout();
+                else if (item.id === 'summary') onOpenSummary();
+                else onTab(item.id);
+              }}>
+              <Icon name={item.id} className="size-4 text-muted" />{item.label}
             </button>)}
           </div>}
           </div>
         </div>
       </div>
     </header>
-    <Navigation screen={tab} onTab={onTab} mobile />
+    <Navigation screen={inSummary ? null : tab} onTab={onTab} mobile />
   </>;
 }

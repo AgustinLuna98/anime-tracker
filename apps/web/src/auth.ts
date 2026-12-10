@@ -2,6 +2,7 @@ import { APP_TOKEN_KEY as TOKEN_KEY, APP_SESSION_ID_KEY as SESSION_ID_KEY, APP_R
 import { clearSeasonCache } from './calendar.ts';
 import { clearNovedadesCache } from './novedades.ts';
 import { clearRadarCache } from './radar.ts';
+import { clearSummaryStorage } from './summary.ts';
 import { notifyExtension } from './extension.ts';
 export { SESSION_ID_KEY, REMEMBERED_KEY };
 const CLIENT_ID_KEY = 'anime-tracker.client-id';
@@ -95,6 +96,7 @@ export function logout(expectedSessionId?: string) {
     clearSeasonCache();
     clearNovedadesCache();
     clearRadarCache();
+    clearSummaryStorage();
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(LOGIN_KEY);
     if (active) {
