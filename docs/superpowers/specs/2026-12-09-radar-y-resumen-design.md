@@ -120,6 +120,14 @@ episodios vio cada mes**. Por eso:
 Funciones puras en `core` con tests: `parseActivityProgress("1 - 5") → 5`,
 `buildYearSummary(actividades, entradas, medias, año, zonaHoraria) → ResumenAnio`.
 
+**Actividad "completed" / "rewatched"** (no trae `progress`): suma los episodios que faltaban desde
+el último episodio marcado **en ese año** (`episodes − último`). Si no hay ningún episodio marcado
+antes en el año (la empezó el año anterior, o es un "Ya lo vi" o una importación desde cero), no se
+sabe cuántos vio en este año: se cuenta la serie entera pero **siempre como ráfaga**, aunque sea de
+menos de 13 episodios. Así queda fuera por defecto y se suma solo con "Incluirlos". Ejemplo: vio
+1–11 en diciembre y terminó el 12 en enero → en enero sale como ráfaga de 12, no como 12 episodios
+del mes (se pierde 1 episodio por defecto, a cambio de no inflar).
+
 ### 2.2 Límites (qué no se puede saber y cómo se muestra)
 
 - **Lo que se marcó, no lo que se vio:** la actividad registra cuándo se marcó el episodio en
@@ -142,14 +150,20 @@ Funciones puras en `core` con tests: `parseActivityProgress("1 - 5") → 5`,
 
 ### 2.3 Consultas y caché
 
-- La actividad se pagina de a 50. Un año con mucho uso son ~1.000–2.000 actividades → 20–40 pedidos
-  ≈ 1 a 1,5 min la primera vez, con barra de progreso ("Leyendo tu año… 18/40") y resultado parcial
-  si se corta.
+- La actividad se lee de a 50 con un **cursor** (`createdAt` + `id_not_in` con los ids ya leídos de
+  ese mismo segundo), no con `page`: la paginación por número de AniList corta antes de tiempo. Un
+  año con mucho uso son ~1.000–2.000 actividades → 20–40 pedidos ≈ 1 a 1,5 min la primera vez, con
+  barra de progreso ("Leyendo tu año… 18/40") y resultado parcial si se corta (se reanuda desde el
+  cursor).
 - **Caché** en `localStorage` `anime-tracker.resumen.v1.{userId}.{año}`:
-  - Años **pasados**: el resumen calculado (no las actividades crudas) se guarda **para siempre**;
-    botón "Recalcular".
-  - Año **en curso**: se guardan los totales por anime y por mes más el `createdAt` de la última
-    actividad leída; al volver solo se leen las actividades nuevas (1–2 pedidos). Vigencia 12 h.
+  - Años **pasados** (leídos enteros): **totales por anime y por mes**, separando ráfagas, más
+    `completedAt` por anime. Se guardan **para siempre**; el interruptor "Incluirlos" funciona sin
+    releer. Botón "Recalcular".
+  - Año **en curso** (o lectura cortada): las **actividades compactas** (~40 bytes cada una, hasta
+    ~80 KB por año) más el cursor, porque las ráfagas por día y los "completed" dependen de lo
+    anterior. Vigencia 12 h. Al refrescar se **relee el último día** (AniList junta actividades
+    seguidas en una sola y la de ayer puede haber cambiado) y se reemplaza por id.
+  - Al cerrar el año (primer cálculo después del 31/12), el año en curso se compacta a totales.
 - Medias (géneros, estudios, duración) en caché 30 días.
 
 ### 2.4 Dónde vive y cómo se ve
