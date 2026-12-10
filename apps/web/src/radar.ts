@@ -21,6 +21,7 @@ import {
 } from '@anime-tracker/core';
 import type { QueryClient } from '@tanstack/react-query';
 import { appendNovedades, type NovedadSecuela } from './novedades.ts';
+import { markPlannedInRecs } from './recsSync.ts';
 
 export const RADAR_STORAGE_PREFIX = 'anime-tracker.radar.v1.';
 export const RADAR_OWNED_PREFIX = 'anime-tracker.radar-owned.v1.';
@@ -225,6 +226,7 @@ export async function planFromRadar(
   if (!isPositiveInt(mediaId)) throw new Error('Anime inválido.');
   await addToPlanning(token, mediaId);
   const next = removeFromRadarAndMarkOwned(queryClient, userId, mediaId, now);
+  markPlannedInRecs(userId, mediaId);
   void queryClient.invalidateQueries({ queryKey: ['watching'] });
   void queryClient.invalidateQueries({ queryKey: ['completed'] });
   void queryClient.invalidateQueries({ queryKey: ['discover-home'] });

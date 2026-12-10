@@ -23,10 +23,10 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { providerLink } from './providerLink.ts';
 import { removeFromRadarAndMarkOwned, saveOwnedIdsForRadar } from './radar.ts';
+import { recsCacheKey as cacheKey, subscribeRecsPlanned } from './recsSync.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-const cacheKey = (userId: number) => `anime-tracker.recs.${userId}`;
 const FILTERS_KEY = 'anime-tracker.recs.filters';
 
 interface CachedRecs {
@@ -266,6 +266,13 @@ export function useRecommendations(token: string, userId: number): Recommendatio
       run.current++;
     };
   }, [load]);
+
+  useEffect(() => {
+    return subscribeRecsPlanned(userId, (mediaId) => {
+      const mark = (item: RecItem) => (item.media.id === mediaId ? { ...item, planned: true } : item);
+      setRows((current) => (current ? mapItems(current, mark) : current));
+    });
+  }, [userId]);
 
   const markPlanned = useCallback(
     async (mediaId: number) => {
