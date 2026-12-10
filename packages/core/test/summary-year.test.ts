@@ -73,6 +73,18 @@ describe('parseActivityProgress y activityLastEpisode', () => {
     expect(activityLastEpisode(null)).toBeNull();
     expect(activityLastEpisode('x')).toBeNull();
   });
+
+  it('un rango con un extremo inválido o al revés no da último episodio (mismo criterio que SUM-2)', () => {
+    expect(activityLastEpisode('0 - 5')).toBeNull();
+    expect(activityLastEpisode('3 - 0')).toBeNull();
+    expect(activityLastEpisode('10 - 5')).toBeNull();
+    expect(activityLastEpisode('5 - 5')).toBe(5);
+    expect(activityLastEpisode('4 - 200000')).toBeNull();
+    // "0 - 5" no cuenta episodios ni sirve de origen: el completed posterior sigue siendo ráfaga entera.
+    const [range, done] = countActivities([watched(1, '0 - 5', ar(2026, 3, 1)), act(1, 'completed', null, ar(2026, 3, 2))]);
+    expect(range).toMatchObject({ episodes: 0 });
+    expect(done).toMatchObject({ episodes: 12, burst: true });
+  });
 });
 
 describe('countActivities', () => {
