@@ -11,7 +11,7 @@ import {
 } from '@anime-tracker/core';
 import { APP_URL } from './config.ts';
 import { onAniListError, stillActive } from './session.ts';
-import { getAiring, getAuth, isAiringOn, setAiring, withLock } from './storage.ts';
+import { AIRING_LINKS_KEY, getAiring, getAuth, isAiringOn, setAiring, withLock } from './storage.ts';
 
 /*
  * Fase 7: avisos de episodios nuevos (spec §1 B). Cada 30 minutos, con sesión y los avisos
@@ -24,7 +24,7 @@ import { getAiring, getAuth, isAiringOn, setAiring, withLock } from './storage.t
 export const AIRING_ALARM = 'airing';
 const NOTIFICATION_PREFIX = 'airing:';
 /** Links de "Ver en Crunchyroll" de los avisos visibles (storage.session, solo de confianza). */
-const LINKS_KEY = 'airingLinks';
+const LINKS_KEY = AIRING_LINKS_KEY;
 const MAX_LINKS = 20;
 
 /** Hasta cuándo AniList pidió una pausa (429): antes no se chequea. */
@@ -116,6 +116,7 @@ export function notificationTarget(id: string): string | null {
   const match = /^airing:\d+:(\d+):\d+$/.exec(id);
   if (!match) return null;
   const animeId = Number(match[1]);
+  if (!Number.isSafeInteger(animeId)) return null;
   return animeId > 0 ? `${APP_URL}#/anime/${animeId}` : APP_URL;
 }
 

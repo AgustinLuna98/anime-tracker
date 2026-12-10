@@ -115,6 +115,14 @@ export async function getAuth(): Promise<StoredAuth | null> {
   return valid;
 }
 
+/** Links de "Ver en Crunchyroll" de los avisos visibles (storage.session). Ver airing-notify.ts. */
+export const AIRING_LINKS_KEY = 'airingLinks';
+
+/** Al cerrar sesión no quedan links de avisos de la cuenta anterior. */
+export async function clearAiringLinks(): Promise<void> {
+  await browser.storage.session.remove(AIRING_LINKS_KEY);
+}
+
 export async function setAuth(auth: StoredAuth | undefined): Promise<void> {
   if (!auth) {
     await browser.storage.session.remove('auth');

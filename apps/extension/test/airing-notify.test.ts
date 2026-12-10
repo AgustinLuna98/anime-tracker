@@ -275,6 +275,10 @@ describe('clic en el aviso', () => {
     expect(notificationTarget('airing:1:0:1')).toBe(APP);
     expect(notificationTarget('otra-cosa')).toBeNull();
     expect(notificationTarget('airing:1:javascript:1')).toBeNull();
+    // Un id fuera de rango no es un anime: ni #/anime/1e+20 ni redondeos.
+    expect(notificationTarget('airing:1:99999999999999999999:1')).toBeNull();
+    expect(notificationTarget(`airing:1:${Number.MAX_SAFE_INTEGER + 1}:1`)).toBeNull();
+    expect(notificationTarget(`airing:1:${Number.MAX_SAFE_INTEGER}:1`)).toBe(`${APP}#/anime/${Number.MAX_SAFE_INTEGER}`);
     await onNotificationClicked('airing:1:5:107');
     await onNotificationClicked('otra-cosa');
     expect(create.mock.calls.map((c) => c[0])).toEqual([{ url: `${APP}#/anime/5` }]);
@@ -293,6 +297,26 @@ describe('clic en el aviso', () => {
     await onNotificationButton('airing:1:5:108', 0);
     expect(create).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['expired', 'app-logout', 'disconnect'] as const)('al cerrar la sesión (%s) se borran los links guardados', async (reason) => {
+    await login();
+    await storage.setAiring(1, { currentIds: [5], currentAt: NOW, lastCheckedAt: NOW - 30 * MIN, notified: [] });
+    aired = [ep(107, 5, MIN)];
+    await settle(checkNewEpisodes(NOW));
+    expect(await fakeBrowser.storage.session.get('airingLinks')).toEqual({ airingLinks: { 'airing:1:5:107': CR_URL } });
+    expect(await endSession(reason)).toBe(true);
+    expect(await fakeBrowser.storage.session.get('airingLinks')).toEqual({});
+    const create = vi.spyOn(fakeBrowser.tabs, 'create');
+    await onNotificationButton('airing:1:5:107', 0);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('una desconexión sin sesión guardada también borra los links', async () => {
+    await fakeBrowser.storage.session.set({ airingLinks: { 'airing:1:5:107': CR_URL } });
+    await endSession('disconnect');
+    expect(await fakeBrowser.storage.session.get('airingLinks')).toEqual({});
+  });
+
   it('"Ver en Crunchyroll" no abre links guardados con puerto, credenciales u otro dominio', async () => {
     const create = vi.spyOn(fakeBrowser.tabs, 'create');
     const bad = [
