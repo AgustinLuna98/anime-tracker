@@ -8,6 +8,7 @@ import {
   isRadarScanDue,
   parseRadarCache,
   radarCacheKey,
+  radarColor,
   removeRadarItem,
   saveRadarPartial,
   scanRadar,
@@ -38,10 +39,6 @@ function isPositiveInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 }
 
-function isHexColor(v: unknown): v is string {
-  return typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v);
-}
-
 /**
  * Validación defensiva de un ítem del radar (cubre portada con allowlist AniList HTTPS,
  * IDs enteros positivos y color seguro, tanto al leer caché como al recibir datos de red).
@@ -60,7 +57,7 @@ export function sanitizeRadarItem(item: RadarItem): RadarItem | null {
   return {
     ...item,
     cover: anilistImage(item.cover),
-    color: isHexColor(item.color) ? item.color : null,
+    color: radarColor(item.color),
     nextAiringEpisode: item.status === 'en-emision' ? nextEp : null,
   };
 }
@@ -225,6 +222,7 @@ export async function planFromRadar(
   queryClient: QueryClient,
   now = Date.now(),
 ): Promise<RadarCache> {
+  if (!isPositiveInt(mediaId)) throw new Error('Anime inválido.');
   await addToPlanning(token, mediaId);
   const next = removeFromRadarAndMarkOwned(queryClient, userId, mediaId, now);
   void queryClient.invalidateQueries({ queryKey: ['watching'] });
@@ -319,6 +317,10 @@ async function executeRadarScan(
     now,
     signal,
   });
+
+  if (signal?.aborted) {
+    return { cache: prev, notices: [], done: false, scanned: false, requests: res.requests };
+  }
 
   // Releer el estado más reciente por si el usuario ocultó o agregó algo mientras escaneaba.
   const latest = queryClient.getQueryData<RadarCache>(radarQueryKey(userId)) ?? readRadarCache(userId);
