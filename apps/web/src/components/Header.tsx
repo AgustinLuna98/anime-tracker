@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { tabNames, type Screen, type Tab } from '../navigation.ts';
 import { useSession } from '../session.tsx';
+import NovedadesBell from './NovedadesBell.tsx';
 import Icon from './ui/Icon.tsx';
 
 function Navigation({ screen, onTab, mobile }: { screen: Screen; onTab: (tab: Tab) => void; mobile?: boolean }) {
@@ -39,7 +40,9 @@ export default function Header({ tab, onTab, onLogout }: { tab: Screen; onTab: (
           Anime Tracker
         </button>
         <Navigation screen={tab} onTab={onTab} />
-        <div className="relative" ref={container}
+        <div className="flex items-center gap-1.5">
+          <NovedadesBell onOpenCalendar={() => onTab('calendar')} />
+          <div className="relative" ref={container}
           onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
           onKeyDown={e => { if (e.key === 'Escape' && open) { setOpen(false); toggle.current?.focus(); } }}>
           <button type="button" ref={toggle} aria-label={`Menú de ${viewer.name}`} aria-expanded={open} aria-controls={menuId}
@@ -56,6 +59,7 @@ export default function Header({ tab, onTab, onLogout }: { tab: Screen; onTab: (
               <Icon name={item} className="size-4 text-muted" />{['Importar', 'Ajustes', 'Salir'][i]}
             </button>)}
           </div>}
+          </div>
         </div>
       </div>
     </header>
