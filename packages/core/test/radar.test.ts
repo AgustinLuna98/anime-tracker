@@ -52,7 +52,7 @@ function node(id: number, extra: Partial<RadarNode> = {}): RadarNode {
     startDate: null,
     nextAiringEpisode: null,
     title: { english: `Anime ${id}`, romaji: `Anime romaji ${id}` },
-    coverImage: { large: `https://img/${id}.jpg`, color: '#123456' },
+    coverImage: { large: `https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx${id}.jpg`, color: '#123456' },
     ...extra,
   };
 }
@@ -377,5 +377,120 @@ describe('textos', () => {
     });
     expect(describeRadarNotice({ item: t3!, etapa: 'con-fecha', at: NOW })).toMatchObject({ before: '', after: ' ya tiene fecha' });
     expect(describeRadarNotice({ item: t3!, etapa: 'en-emision', at: NOW })).toMatchObject({ before: 'Empezó ', after: '' });
+  });
+});
+
+describe('validación de datos de AniList y de la caché (revisión y QA de la fase 10)', () => {
+  const COVER = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9.jpg';
+  const BAD_COVERS = ['javascript:alert(1)', 'https://evil.example/pixel.png', 'http://s4.anilist.co/x.jpg', 42];
+  const BAD_IDS = [0, -1, -3.5, 1.5, 1e25, Number.NaN, Infinity, '12'];
+  const single = (n: RadarNode, src = source(1, [])) => findSequelAlerts([], [{ ...src, relations: { edges: [{ relationType: 'SEQUEL', node: n }] } }]);
+
+  it('radarItemFrom: la portada solo si es de AniList por https, y el color solo hex', () => {
+    for (const large of BAD_COVERS) {
+      expect(single(node(9, { coverImage: { large: large as string, color: '#fff' } }))[0]!.cover).toBeNull();
+    }
+    expect(single(node(9, { coverImage: { large: COVER, color: '#fff' } }))[0]).toMatchObject({ cover: COVER, color: '#fff' });
+    for (const color of ['red', 'url(x)', '#12345', '#1234567', 'expression(alert(1))']) {
+      expect(single(node(9, { coverImage: { large: COVER, color } }))[0]!.color).toBeNull();
+    }
+  });
+
+  it('radarItemFrom: id del anime y de la fuente, enteros positivos seguros', () => {
+    for (const id of BAD_IDS) {
+      expect(single(node(id as number))).toEqual([]);
+      expect(single(node(9), { ...source(1, []), id: id as number })).toEqual([]);
+    }
+    expect(ids(single(node(Number.MAX_SAFE_INTEGER)))).toEqual([Number.MAX_SAFE_INTEGER]);
+  });
+
+  it('radarItemFrom: fechas y próximo episodio rotos quedan en null', () => {
+    const [anunciada] = single(node(9, { startDate: { year: 'abc', month: 1, day: 1 } as never }));
+    expect(anunciada!.startDate).toBeNull();
+    const [emision] = single(node(9, { status: 'RELEASING', nextAiringEpisode: { episode: 3, airingAt: 'roto' } as never }));
+    expect(emision!.nextAiringEpisode).toBeNull();
+    const [fecha] = single(node(9, { startDate: { year: 2027, month: 13, day: 5 } }));
+    expect(fecha!.startDate).toEqual({ year: 2027, month: null, day: null });
+  });
+
+  it('parseRadarCache reconstruye cada ítem: sin campos extra, portada, color, formato, fechas y episodio validados', () => {
+    const raw = {
+      escaneadoEn: NOW,
+      items: [
+        { ...item(1), cover: 'javascript:alert(1)', color: 'red', extra: '<img onerror=x>' },
+        { ...item(2), cover: COVER, color: '#ABCDEF', startDate: { year: 'abc', month: 1, day: 1 } },
+        { ...item(3), status: 'en-emision', nextAiringEpisode: { episode: 3, airingAt: 'roto' } },
+        { ...item(4), status: 'anunciada', nextAiringEpisode: { episode: 1, airingAt: 1 } },
+        { ...item(5), format: 'MUSIC' },
+        { ...item(6), relation: 'SIDE_STORY', format: 'OVA' },
+        { ...item(7), relation: 'PREQUEL' },
+        { ...item(8), title: 5 },
+      ],
+    };
+    const cache = parseRadarCache(raw)!;
+    expect(cache.items).toEqual([
+      item(1),
+      { ...item(2), cover: COVER, color: '#ABCDEF', startDate: null },
+      { ...item(3), status: 'en-emision', nextAiringEpisode: null },
+      item(4),
+    ]);
+    expect(Object.keys(cache.items[0]!)).not.toContain('extra');
+  });
+
+  it('parseRadarCache descarta ítems con id o source.id que no son enteros positivos seguros', () => {
+    for (const id of BAD_IDS) {
+      expect(parseRadarCache({ items: [{ ...item(1), id }] })!.items).toEqual([]);
+      expect(parseRadarCache({ items: [{ ...item(1), source: { id, title: 'Fuente' } }] })!.items).toEqual([]);
+      expect(parseRadarCache({ pendiente: { offset: 0, perChunk: 100, startedAt: NOW, items: [{ ...item(1), id }] } })!.pendiente!.items).toEqual([]);
+    }
+  });
+
+  it('parseRadarCache: vistos con claves de id escritas tal cual; ocultos enteros positivos; pendiente con enteros', () => {
+    const seen = { etapa: 'anunciada', avisadoEn: 5 };
+    const cache = parseRadarCache({
+      vistos: { '': seen, '-1': seen, '1.5': seen, '012': seen, '1e3': seen, '99999999999999999999': seen, '0': seen, '12': seen },
+      ocultos: [0, -2, 1.5, 1e25, Number.NaN, 4, 4],
+    })!;
+    expect(cache.vistos).toEqual({ 12: seen });
+    expect(cache.ocultos).toEqual([4]);
+    const pend = (p: object) => parseRadarCache({ pendiente: { offset: 0, perChunk: 100, startedAt: NOW, ...p } })!.pendiente;
+    expect(pend({})).toMatchObject({ offset: 0, perChunk: 100 });
+    expect(pend({ offset: 1.5 })).toBeNull();
+    expect(pend({ perChunk: 0.5 })).toBeNull();
+    expect(pend({ perChunk: 0 })).toBeNull();
+    expect(pend({ perChunk: 501 })).toBeNull();
+    expect(pend({ offset: -1 })).toBeNull();
+  });
+
+  it('QA: airingAt "roto" no tira RangeError; cae a la fecha', () => {
+    const cached = parseRadarCache({
+      items: [{ ...item(3), status: 'en-emision', startDate: { year: 2027, month: 1, day: 16 }, nextAiringEpisode: { episode: 3, airingAt: 'roto' } }],
+    })!.items[0]!;
+    expect(radarDateText(cached, NOW)).toBe('16 ene 2027');
+    // Aunque el ítem no pase por la caché.
+    const raw = item(3, { status: 'en-emision', nextAiringEpisode: { episode: 3, airingAt: 'roto' as never } });
+    expect(() => radarDateText(raw, NOW)).not.toThrow();
+    expect(radarDateText(raw, NOW)).toBe('Sin fecha');
+    expect(nextEpisodeText({ episode: 3, airingAt: Number.NaN }, NOW)).toBe('Ep 3 sin fecha');
+    expect(nextEpisodeText({ episode: 3, airingAt: Infinity }, NOW)).toBe('Ep 3 sin fecha');
+  });
+
+  it('QA: año "abc" no se muestra como "1 ene abc"', () => {
+    expect(formatFuzzyDate({ year: 'abc', month: 1, day: 1 } as never)).toBe('Sin fecha');
+    expect(formatFuzzyDate({ year: 2027, month: 1, day: 1.5 })).toBe('Enero 2027');
+    expect(formatFuzzyDate({ year: 2027.5, month: 1, day: 1 })).toBe('Sin fecha');
+    expect(parseRadarCache({ items: [{ ...item(2), startDate: { year: 'abc', month: 1, day: 1 } }] })!.items[0]!.startDate).toBeNull();
+  });
+
+  it('QA: describeRadarNotice solo arma #/anime/{entero positivo}; si no, null', () => {
+    for (const id of BAD_IDS) expect(describeRadarNotice({ item: item(id as number), etapa: 'anunciada', at: NOW })).toBeNull();
+    const ok = describeRadarNotice({ item: item(7, { cover: 'javascript:alert(1)', color: 'red' }), etapa: 'anunciada', at: NOW })!;
+    expect(ok.href).toMatch(/^#\/anime\/[1-9]\d*$/);
+    expect(ok).toMatchObject({ href: '#/anime/7', cover: null, color: null });
+  });
+
+  it('hideRadarItem ignora ids inválidos', () => {
+    const cache = emptyRadarCache();
+    for (const id of BAD_IDS) expect(hideRadarItem(cache, id as number)).toBe(cache);
   });
 });

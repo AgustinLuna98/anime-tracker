@@ -4,6 +4,8 @@
  * etapa están y qué avisos ya se dieron. Todo son funciones puras; las consultas están en api.ts.
  */
 
+import { anilistImage } from '../discover/api.ts';
+
 export type RadarRelation = 'SEQUEL' | 'SIDE_STORY' | 'SPIN_OFF';
 /** Lo que muestra el chip de estado. */
 export type RadarStatus = 'anunciada' | 'en-emision' | 'te-falta';
@@ -81,9 +83,46 @@ function isRadarRelation(type: string): type is RadarRelation {
   return type === 'SEQUEL' || type === 'SIDE_STORY' || type === 'SPIN_OFF';
 }
 
+// ---------------------------------------------------------------- validación (API y caché)
+
+/** Id de AniList: entero positivo seguro (nada de -1, 1.5 ni 1e+25 en `#/anime/{id}`). */
+export function isAnimeId(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+}
+
+const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+/** Color de portada: solo hex CSS. */
+export function radarColor(v: unknown): string | null {
+  return typeof v === 'string' && HEX_COLOR.test(v) ? v : null;
+}
+
+const intIn = (v: unknown, min: number, max: number): number | null =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max ? v : null;
+
+/** Fecha parcial limpia: cada parte es un entero en rango o null; sin año no hay fecha. */
+export function radarFuzzyDate(v: unknown): FuzzyDate | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const d = v as Record<string, unknown>;
+  const year = intIn(d.year, 1, 9999);
+  if (year === null) return null;
+  const month = intIn(d.month, 1, 12);
+  return { year, month, day: month === null ? null : intIn(d.day, 1, 31) };
+}
+
+/** Próximo episodio limpio: episodio entero positivo y hora (segundos) entera no negativa. */
+export function radarNextEpisode(v: unknown): { episode: number; airingAt: number } | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const n = v as Record<string, unknown>;
+  const episode = intIn(n.episode, 1, Number.MAX_SAFE_INTEGER);
+  const airingAt = intIn(n.airingAt, 0, Number.MAX_SAFE_INTEGER);
+  return episode === null || airingAt === null ? null : { episode, airingAt };
+}
+
 /** El ítem del radar para una relación, o null si no cuenta. */
 export function radarItemFrom(source: RadarSourceMedia, relationType: string, node: RadarNode | null): RadarItem | null {
   if (!node || !isRadarRelation(relationType)) return null;
+  if (!isAnimeId(node.id) || !isAnimeId(source.id)) return null;
   if (node.type !== 'ANIME' || node.isAdult) return null;
   if (!node.format || !RADAR_FORMATS[relationType].has(node.format)) return null;
   const status = node.status ? STATUS_BY_MEDIA[node.status] : undefined;
@@ -95,10 +134,10 @@ export function radarItemFrom(source: RadarSourceMedia, relationType: string, no
     status,
     relation: relationType,
     source: { id: source.id, title: radarTitle(source.title) },
-    startDate: node.startDate ?? null,
-    nextAiringEpisode: status === 'en-emision' ? node.nextAiringEpisode ?? null : null,
-    cover: node.coverImage?.large ?? null,
-    color: node.coverImage?.color ?? null,
+    startDate: radarFuzzyDate(node.startDate),
+    nextAiringEpisode: status === 'en-emision' ? radarNextEpisode(node.nextAiringEpisode) : null,
+    cover: anilistImage(node.coverImage?.large),
+    color: radarColor(node.coverImage?.color),
   };
 }
 
@@ -142,7 +181,7 @@ export function findSequelAlerts(
 
 /** Para ordenar fechas parciales: lo que falta va al final de su rango ("2027" después de "abril 2027"). */
 export function fuzzyDateKey(date: FuzzyDate | null | undefined): number | null {
-  if (!date?.year) return null;
+  if (!date || !isAnimeId(date.year)) return null;
   return date.year * 10_000 + (date.month ?? 13) * 100 + (date.month ? date.day ?? 32 : 32);
 }
 
@@ -297,6 +336,7 @@ export function saveRadarPartial(cache: RadarCache | null, partial: RadarPartial
 
 /** "No me interesa": no vuelve a aparecer ni a avisar. */
 export function hideRadarItem(cache: RadarCache, id: number): RadarCache {
+  if (!isAnimeId(id)) return cache;
   return cache.ocultos.includes(id) ? cache : { ...cache, ocultos: [...cache.ocultos, id] };
 }
 
@@ -325,30 +365,41 @@ export function hiddenRadarItems(cache: RadarCache): RadarItem[] {
 
 const STAGES = new Set<string>(['anunciada', 'con-fecha', 'en-emision']);
 const STATUSES = new Set<string>(['anunciada', 'en-emision', 'te-falta']);
-const RELATIONS = new Set<string>(['SEQUEL', 'SIDE_STORY', 'SPIN_OFF']);
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** Claves de `vistos`: un id escrito tal cual ("12"), sin "", "-1", "1.5" ni "012". */
+const ID_KEY = /^[1-9]\d*$/;
 
-function isRadarItem(v: unknown): v is RadarItem {
-  return (
-    isObject(v) &&
-    isNum(v.id) &&
-    typeof v.title === 'string' &&
-    typeof v.format === 'string' &&
-    STATUSES.has(v.status as string) &&
-    RELATIONS.has(v.relation as string) &&
-    isObject(v.source) &&
-    isNum(v.source.id) &&
-    typeof v.source.title === 'string'
-  );
+/** Reconstruye un ítem campo por campo; si algo esencial no cierra, null (se descarta). */
+function parseRadarItem(v: unknown): RadarItem | null {
+  if (!isObject(v) || !isObject(v.source)) return null;
+  const { id, title, format, status, relation, source } = v;
+  if (!isAnimeId(id) || !isAnimeId(source.id)) return null;
+  if (typeof title !== 'string' || typeof source.title !== 'string') return null;
+  if (typeof relation !== 'string' || !isRadarRelation(relation)) return null;
+  if (typeof format !== 'string' || !RADAR_FORMATS[relation].has(format)) return null;
+  if (typeof status !== 'string' || !STATUSES.has(status)) return null;
+  return {
+    id,
+    title,
+    format,
+    status: status as RadarStatus,
+    relation,
+    source: { id: source.id, title: source.title },
+    startDate: radarFuzzyDate(v.startDate),
+    nextAiringEpisode: status === 'en-emision' ? radarNextEpisode(v.nextAiringEpisode) : null,
+    cover: anilistImage(v.cover),
+    color: radarColor(v.color),
+  };
 }
 
 function parseItems(v: unknown): RadarItem[] {
-  return Array.isArray(v) ? v.filter(isRadarItem) : [];
+  if (!Array.isArray(v)) return [];
+  return v.map(parseRadarItem).filter((i): i is RadarItem => i !== null);
 }
 
 /** Lee la caché guardada; si está rota o es de otra versión, null (se escanea de cero). */
@@ -357,17 +408,19 @@ export function parseRadarCache(raw: unknown): RadarCache | null {
   const escaneadoEn = isNum(raw.escaneadoEn) ? raw.escaneadoEn : null;
   const vistos: Record<number, RadarSeen> = {};
   if (isObject(raw.vistos)) {
-    for (const [id, seen] of Object.entries(raw.vistos)) {
-      if (isObject(seen) && STAGES.has(seen.etapa as string) && isNum(seen.avisadoEn) && isNum(Number(id))) {
-        vistos[Number(id)] = { etapa: seen.etapa as RadarStage, avisadoEn: seen.avisadoEn };
+    for (const [key, seen] of Object.entries(raw.vistos)) {
+      const id = Number(key);
+      if (!ID_KEY.test(key) || !isAnimeId(id)) continue;
+      if (isObject(seen) && STAGES.has(seen.etapa as string) && isNum(seen.avisadoEn)) {
+        vistos[id] = { etapa: seen.etapa as RadarStage, avisadoEn: seen.avisadoEn };
       }
     }
   }
-  const ocultos = Array.isArray(raw.ocultos) ? [...new Set(raw.ocultos.filter(isNum))] : [];
+  const ocultos = Array.isArray(raw.ocultos) ? [...new Set(raw.ocultos.filter(isAnimeId))] : [];
   const p = raw.pendiente;
   const pendiente: RadarPartial | null =
-    isObject(p) && isNum(p.offset) && p.offset >= 0 && isNum(p.perChunk) && p.perChunk > 0 && isNum(p.startedAt)
-      ? { offset: p.offset, perChunk: p.perChunk, startedAt: p.startedAt, items: parseItems(p.items) }
+    isObject(p) && intIn(p.offset, 0, Number.MAX_SAFE_INTEGER) !== null && intIn(p.perChunk, 1, 500) !== null && isNum(p.startedAt)
+      ? { offset: p.offset as number, perChunk: p.perChunk as number, startedAt: p.startedAt, items: parseItems(p.items) }
       : null;
   return { escaneadoEn, items: parseItems(raw.items), vistos, ocultos, pendiente };
 }

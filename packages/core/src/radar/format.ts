@@ -1,4 +1,6 @@
 import { ARGENTINA_TZ, localDateKey } from '../discover/schedule.ts';
+import { anilistImage } from '../discover/api.ts';
+import { isAnimeId, radarColor, radarFuzzyDate, radarNextEpisode } from './radar.ts';
 import type { FuzzyDate, RadarItem, RadarNotice, RadarStage, RadarStatus } from './radar.ts';
 
 /*
@@ -30,11 +32,12 @@ export function radarRelationText(item: Pick<RadarItem, 'relation' | 'source'>):
 
 /** Con la precisión que haya: "16 ene 2027", "Abril 2027", "2027" o "Sin fecha". */
 export function formatFuzzyDate(date: FuzzyDate | null | undefined): string {
-  if (!date?.year) return 'Sin fecha';
-  const month = date.month && date.month >= 1 && date.month <= 12 ? date.month : null;
-  if (!month) return String(date.year);
-  if (!date.day) return `${LONG_MONTHS[month - 1]} ${date.year}`;
-  return `${date.day} ${SHORT_MONTHS[month - 1]} ${date.year}`;
+  // Partes rotas (año "abc", mes 13, día 1.5) se tratan como faltantes.
+  const clean = radarFuzzyDate(date);
+  if (!clean?.year) return 'Sin fecha';
+  if (!clean.month) return String(clean.year);
+  if (!clean.day) return `${LONG_MONTHS[clean.month - 1]} ${clean.year}`;
+  return `${clean.day} ${SHORT_MONTHS[clean.month - 1]} ${clean.year}`;
 }
 
 function dayNumber(ms: number, timeZone: string): number {
@@ -49,6 +52,8 @@ export function nextEpisodeText(
   timeZone: string = ARGENTINA_TZ,
 ): string {
   const at = next.airingAt * 1000;
+  // Hora rota: no se inventa un día (y localDateKey no tira RangeError).
+  if (!Number.isFinite(at) || !Number.isFinite(now)) return `Ep ${next.episode} sin fecha`;
   if (at <= now) return `Ep ${next.episode} ya salió`;
   const days = dayNumber(at, timeZone) - dayNumber(now, timeZone);
   if (days <= 0) return `Ep ${next.episode} sale hoy`;
@@ -58,7 +63,8 @@ export function nextEpisodeText(
 
 /** La línea de fecha de la tarjeta. */
 export function radarDateText(item: RadarItem, now: number, timeZone: string = ARGENTINA_TZ): string {
-  if (item.status === 'en-emision' && item.nextAiringEpisode) return nextEpisodeText(item.nextAiringEpisode, now, timeZone);
+  const next = item.status === 'en-emision' ? radarNextEpisode(item.nextAiringEpisode) : null;
+  if (next) return nextEpisodeText(next, now, timeZone);
   return formatFuzzyDate(item.startDate);
 }
 
@@ -85,19 +91,20 @@ const HEADLINE: Record<RadarStage, [string, string]> = {
   'en-emision': ['Empezó ', ''],
 };
 
-/** Lo que muestra la campanita para un aviso `secuela`. */
+/** Lo que muestra la campanita para un aviso `secuela`. null si el id no es un anime válido. */
 export function describeRadarNotice(
   notice: RadarNotice,
   now: number = notice.at,
   timeZone: string = ARGENTINA_TZ,
-): RadarNoticeText {
-  const [before, after] = HEADLINE[notice.etapa];
+): RadarNoticeText | null {
   const { item } = notice;
+  if (!isAnimeId(item.id)) return null;
+  const [before, after] = HEADLINE[notice.etapa];
   return {
     animeId: item.id,
     href: `#/anime/${item.id}`,
-    cover: item.cover,
-    color: item.color,
+    cover: anilistImage(item.cover),
+    color: radarColor(item.color),
     before,
     title: item.title,
     after,
