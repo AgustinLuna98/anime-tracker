@@ -2,6 +2,7 @@ import { abortAniListRequests, AniListError } from '@anime-tracker/core';
 import { clearCrunchyrollAuth } from './crunchyroll-api.ts';
 import {
   blockSessions,
+  clearAiringLinks,
   clearTransition,
   getAuth,
   getTransition,
@@ -100,6 +101,7 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
           await clearTransition();
         }
         await clearCrunchyrollAuth();
+        await clearAiringLinks();
         return transition.length > 0;
       }
       if (reason === 'app-logout') await removeFromTransition(match.sessionId ?? null);
@@ -111,6 +113,7 @@ export function endSession(reason: EndReason, match: { token?: string; sessionId
     }
     if (currentMatches) {
       await setAuth(undefined);
+      await clearAiringLinks(); // los "Ver en Crunchyroll" de los avisos de esa cuenta
       abortAniListRequests(current.token);
     }
     if (reason === 'disconnect') {

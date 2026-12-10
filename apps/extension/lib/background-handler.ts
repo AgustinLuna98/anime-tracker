@@ -27,6 +27,8 @@ import {
   getEvents,
   getUnmatched,
   getUnmatchedByKey,
+  isAiringOn,
+  setAiringOn,
   setAuth,
   withLock,
 } from './storage.ts';
@@ -42,7 +44,7 @@ import { dismissUnmatched, handleWatched, pickAnime, retryPendingEpisodes, searc
 export type SenderKind = 'popup' | 'app' | 'crunchyroll' | 'netflix';
 
 export const ALLOWED_BY_SENDER: Record<SenderKind, readonly BackgroundMessage['type'][]> = {
-  popup: ['get-status', 'disconnect', 'reset-mappings', 'search-anime', 'pick-anime', 'dismiss-unmatched'],
+  popup: ['get-status', 'disconnect', 'reset-mappings', 'set-airing', 'search-anime', 'pick-anime', 'dismiss-unmatched'],
   app: ['app-session', 'app-logout', 'crunchyroll-history', 'dub-info'],
   crunchyroll: ['episode-watched', 'search-anime', 'pick-anime', 'dismiss-unmatched'],
   netflix: ['episode-watched', 'search-anime', 'pick-anime', 'dismiss-unmatched'],
@@ -165,6 +167,8 @@ export function parseBackgroundMessage(raw: unknown, from: SenderKind): Backgrou
     case 'disconnect':
     case 'reset-mappings':
       return { type: m.type };
+    case 'set-airing':
+      return typeof m.enabled === 'boolean' ? { type: 'set-airing', enabled: m.enabled } : null;
     case 'crunchyroll-history': {
       const startPage = m.startPage ?? 1;
       return typeof startPage === 'number' && Number.isInteger(startPage) && startPage >= 1 && startPage <= BRIDGE_LIMITS.maxHistoryPage
@@ -284,13 +288,14 @@ async function status(): Promise<Status> {
   // Solo si hay una cuenta concreta esperando verificación (no por ids conservados para desconectar).
   const pending = !auth && (await getVerifyingSession()) !== null;
   // Sin cuenta conectada no se muestra la actividad de nadie.
-  if (!auth) return { viewer: null, blocked: blocked && !pending, pending, events: [], unmatched: [] };
+  if (!auth) return { viewer: null, blocked: blocked && !pending, pending, events: [], unmatched: [], airing: null };
   return {
     viewer: auth.viewer,
     blocked,
     pending: false,
     events: await getEvents(auth.viewer.id),
     unmatched: await getUnmatched(auth.viewer.id),
+    airing: { enabled: await isAiringOn(auth.viewer.id) },
   };
 }
 
@@ -311,6 +316,12 @@ async function handle(message: BackgroundMessage, from: SenderKind): Promise<unk
     case 'reset-mappings': {
       const auth = await getAuth();
       if (auth) await clearMappings(auth.viewer.id);
+      return { ok: true };
+    }
+    case 'set-airing': {
+      const auth = await getAuth();
+      if (!auth) return { ok: false, error: 'Sin sesión de AniList no hay avisos.' };
+      await setAiringOn(auth.viewer.id, message.enabled);
       return { ok: true };
     }
     case 'crunchyroll-history':

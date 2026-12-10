@@ -7,7 +7,8 @@ export default defineConfig({
   manifest: {
     name: 'Anime Tracker',
     description: 'Marca automáticamente en AniList los episodios que ves en Crunchyroll y Netflix.',
-    permissions: ['storage', 'webRequest'],
+    // alarms + notifications: avisos de episodios nuevos (fase 7).
+    permissions: ['storage', 'webRequest', 'alarms', 'notifications'],
     // Netflix no necesita permiso de host: se lee la página (content script), no su API (revisión M4).
     host_permissions: ['https://graphql.anilist.co/*', 'https://www.crunchyroll.com/*', 'https://beta-api.crunchyroll.com/*'],
     action: { default_title: 'Anime Tracker' },

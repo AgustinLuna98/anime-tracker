@@ -2,6 +2,7 @@ import { anilistRequest, type RequestOptions } from '../anilist/client.ts';
 import type { StreamingEpisode } from '../anilist/types.ts';
 import { buildSeasonChain, currentSeason, sanitizeSynopsis, type SeasonChain } from './media.ts';
 import {
+  AIRED_SINCE_QUERY,
   AIRING_SCHEDULE_QUERY,
   DISCOVER_HOME_QUERY,
   MEDIA_BY_IDS_QUERY,
@@ -32,7 +33,7 @@ type Token = string | null | undefined;
 type RawCard = Partial<MediaCard> & { id: number; title: MediaCard['title'] };
 
 const ANILIST_IMAGE_DOMAINS = ['anilist.co'] as const;
-const STREAMING_THUMB_DOMAINS = ['crunchyroll.com', 'vrv.co', 'anilist.co'] as const;
+const STREAMING_THUMB_DOMAINS = ['crunchyroll.com', 'anilist.co'] as const;
 
 function matchesAllowedDomain(hostname: string, domains: readonly string[]): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
@@ -58,7 +59,7 @@ export function anilistImage(url: unknown): string | null {
   return safeHttpsImageFor(url, ANILIST_IMAGE_DOMAINS);
 }
 
-/** Solo miniaturas de episodios HTTPS de CDNs esperables (Crunchyroll, VRV, AniList). */
+/** Solo miniaturas de episodios HTTPS de CDNs esperables (Crunchyroll, AniList). */
 export function streamingThumbnailImage(url: unknown): string | null {
   return safeHttpsImageFor(url, STREAMING_THUMB_DOMAINS);
 }
@@ -355,9 +356,37 @@ export async function fetchAiringSchedules(
   return { items: range.mediaIds ? items : items.filter(isMainstreamAiring), truncated: true };
 }
 
+/** Cuántos episodios trae como máximo un chequeo de avisos (una sola consulta). */
+export const AIRED_PAGE_SIZE = 50;
+
 /**
- * Para avisos y la campanita "Novedades": UNA consulta con los episodios de esos animes
- * emitidos entre `since` y `now` (ms). Pasá el resultado por `newAiredEpisodes`.
+ * Para avisos y la campanita "Novedades": UNA consulta liviana con los episodios de esos
+ * animes emitidos después de `since` y hasta `now` inclusive (ms), en orden de emisión.
+ * `truncated` = hubo más de `perPage`: el próximo chequeo sigue desde el último (ver
+ * `airedCheckedUntil`).
+ */
+export async function fetchAiredPage(
+  mediaIds: number[],
+  since: number,
+  now: number,
+  token?: Token,
+  opts: RequestOptions & { perPage?: number } = {},
+): Promise<{ items: AiringItem[]; truncated: boolean }> {
+  if (mediaIds.length === 0 || now <= since) return { items: [], truncated: false };
+  const { perPage = AIRED_PAGE_SIZE, ...request } = opts;
+  const data = await anilistRequest<{ Page: { pageInfo: { hasNextPage: boolean } | null; airingSchedules: RawAiring[] | null } | null }>(
+    AIRED_SINCE_QUERY,
+    { from: Math.floor(since / 1000), to: Math.floor(now / 1000) + 1, mediaIds, page: 1, perPage },
+    token,
+    request,
+  );
+  const raw = (data.Page?.airingSchedules ?? []).filter((r) => r && typeof r.id === 'number' && r.media && typeof r.media.id === 'number');
+  return { items: raw.map(toAiring), truncated: data.Page?.pageInfo?.hasNextPage === true };
+}
+
+/**
+ * Lo mismo que `fetchAiredPage`, solo los episodios. Pasá el resultado por `newAiredEpisodes`
+ * (o usá `checkAiredEpisodes`, que hace todo el chequeo).
  */
 export async function fetchAiredSince(
   mediaIds: number[],
@@ -366,11 +395,5 @@ export async function fetchAiredSince(
   token?: Token,
   opts: RequestOptions = {},
 ): Promise<AiringItem[]> {
-  if (mediaIds.length === 0 || now <= since) return [];
-  const { items } = await fetchAiringSchedules(
-    { from: Math.floor(since / 1000), to: Math.floor(now / 1000) + 1, mediaIds, maxPages: 1 },
-    token,
-    opts,
-  );
-  return items;
+  return (await fetchAiredPage(mediaIds, since, now, token, opts)).items;
 }

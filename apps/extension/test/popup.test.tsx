@@ -105,3 +105,49 @@ describe('Verificación final 2 · el popup refleja el estado real', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('tok-1'));
   });
 });
+
+describe('Fase 7 · avisos de episodios nuevos en el popup', () => {
+  const checkbox = () => container.querySelector<HTMLInputElement>('.toggle input[type="checkbox"]');
+
+  it('sin sesión no muestra el interruptor y dice que no hay avisos', async () => {
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(container.textContent).toContain('Falta conectar AniList'));
+    expect(container.textContent).toContain('Sin sesión de AniList no te aviso de episodios nuevos.');
+    expect(checkbox()).toBeNull();
+  });
+
+  it('con sesión, el interruptor arranca prendido y se puede apagar', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), appSender, ctx);
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(checkbox()).not.toBeNull());
+    expect(checkbox()!.checked).toBe(true);
+    expect(container.textContent).toContain('Solo funciona con el navegador abierto.');
+
+    await act(async () => checkbox()!.click());
+    await vi.waitFor(async () => expect(await storage.isAiringOn(1)).toBe(false));
+    await vi.waitFor(() => expect(checkbox()!.checked).toBe(false));
+  });
+
+  it('si el fondo no responde, el interruptor vuelve a estar disponible y sin rechazos sueltos', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), appSender, ctx);
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(checkbox()).not.toBeNull());
+
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation((async (m: { type?: string }) => {
+        if (m.type === 'set-airing') throw new Error('Could not establish connection. Receiving end does not exist.');
+        return handleMessage(m, popupSender, ctx);
+      }) as never);
+      await act(async () => checkbox()!.click());
+      await vi.waitFor(() => expect(checkbox()!.disabled).toBe(false));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(checkbox()!.checked).toBe(true); // sigue mostrando el estado real
+      expect(await storage.isAiringOn(1)).toBe(true);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+});

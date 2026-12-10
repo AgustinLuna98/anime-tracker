@@ -64,6 +64,32 @@ function UnmatchedItem({ item, onChange }: { item: Unmatched; onChange: (message
   );
 }
 
+/** Interruptor de los avisos de episodios nuevos (fase 7). */
+function AiringToggle({ enabled, onChange }: { enabled: boolean; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="card small">
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={busy}
+          onChange={(e) => {
+            setBusy(true);
+            void send({ type: 'set-airing', enabled: e.target.checked })
+              .then(onChange)
+              // Si el fondo no responde, el interruptor queda como estaba y se puede reintentar.
+              .catch(() => undefined)
+              .finally(() => setBusy(false));
+          }}
+        />
+        Avisarme cuando sale un episodio nuevo
+      </label>
+      <p className="muted small">De tu lista "Viendo", cada 30 minutos. Solo funciona con el navegador abierto.</p>
+    </div>
+  );
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -132,6 +158,12 @@ export default function App() {
             </a>
           </div>
         </div>
+      )}
+
+      {status.viewer ? (
+        <AiringToggle enabled={status.airing?.enabled ?? false} onChange={refresh} />
+      ) : (
+        <p className="muted small">Sin sesión de AniList no te aviso de episodios nuevos.</p>
       )}
 
       <style>{PICKER_CSS}</style>

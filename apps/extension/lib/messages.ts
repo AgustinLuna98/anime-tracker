@@ -26,6 +26,7 @@ export type BackgroundMessage =
   | { type: 'get-status' }
   | { type: 'disconnect' }
   | { type: 'reset-mappings' }
+  | { type: 'set-airing'; enabled: boolean }
   | { type: 'crunchyroll-history'; startPage: number }
   | { type: 'dub-info'; items: DubRequestItem[]; allowOpenTab: boolean }
   | { type: 'episode-watched'; payload: WatchedPayload }
@@ -77,6 +78,8 @@ export interface Status {
   pending: boolean;
   events: TrackEvent[];
   unmatched: Unmatched[];
+  /** Avisos de episodios nuevos de la cuenta conectada (null sin sesión: no se avisa). */
+  airing: { enabled: boolean } | null;
 }
 
 export type HistoryResult = CrunchyrollHistoryResult;
