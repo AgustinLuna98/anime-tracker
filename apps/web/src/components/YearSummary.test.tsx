@@ -1,4 +1,7 @@
 import * as core from '@anime-tracker/core';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -336,10 +339,11 @@ describe('pantalla YearSummary', () => {
     const yearButtons = [...host.querySelectorAll('nav[aria-label="Elegir año"] button')].map((b) => b.textContent);
     expect(yearButtons).toEqual(['2026', '2025', '2024', '2023']);
 
-    // Gráficos SVG propios con tablas sr-only para lectores de pantalla
+    // Gráficos SVG propios con tablas envueltas en div.sr-only (nunca table.sr-only, que desborda en móvil)
     const charts = host.querySelectorAll('svg[role="img"]');
     expect(charts.length).toBe(3); // BarChart + Géneros HBarChart + Estudios HBarChart
-    expect(host.querySelectorAll('table.sr-only').length).toBe(3);
+    expect(host.querySelectorAll('table.sr-only').length).toBe(0);
+    expect(host.querySelectorAll('div.sr-only > table').length).toBe(3);
     expect(host.textContent).toContain('Mes más activo: Marzo');
     expect(host.textContent).toContain('MADHOUSE');
     expect(host.textContent).toContain('Adventure');
@@ -550,6 +554,28 @@ describe('pantalla YearSummary', () => {
     }
     // Re-crear root para el afterEach
     root = createRoot(host);
+  });
+
+  it('impide aplicar sr-only directamente sobre <table> en los componentes web (SUMW-1)', () => {
+    const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const collectTsx = (dir: string): string[] => {
+      const files: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) files.push(...collectTsx(full));
+        else if (entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx')) files.push(full);
+      }
+      return files;
+    };
+
+    const offending: string[] = [];
+    for (const file of collectTsx(srcRoot)) {
+      const content = readFileSync(file, 'utf8');
+      if (/<table\b[^>]*\bsr-only\b/i.test(content)) {
+        offending.push(file);
+      }
+    }
+    expect(offending).toEqual([]);
   });
 });
 

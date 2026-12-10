@@ -34,7 +34,7 @@ export default function HBarChart({
     .join(', ');
 
   return (
-    <div>
+    <div className="relative">
       <svg
         role="img"
         aria-labelledby={titleId}
@@ -96,25 +96,27 @@ export default function HBarChart({
         })}
       </svg>
 
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Nombre</th>
-            <th scope="col">Porcentaje</th>
-            <th scope="col">Horas aprox.</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.label}>
-              <th scope="row">{item.label}</th>
-              <td>{Math.round(Math.max(0, Math.min(1, item.share)) * 100)}%</td>
-              <td>{Math.round(item.minutes / 60)} h aprox.</td>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Nombre</th>
+              <th scope="col">Porcentaje</th>
+              <th scope="col">Horas aprox.</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.label}>
+                <th scope="row">{item.label}</th>
+                <td>{Math.round(Math.max(0, Math.min(1, item.share)) * 100)}%</td>
+                <td>{Math.round(item.minutes / 60)} h aprox.</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

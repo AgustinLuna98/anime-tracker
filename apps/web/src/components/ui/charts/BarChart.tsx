@@ -35,7 +35,7 @@ export default function BarChart({
   const summaryDescription = items.map((item) => `${item.fullLabel}: ${item.value}`).join(', ');
 
   return (
-    <div>
+    <div className="relative">
       <svg
         role="img"
         aria-labelledby={titleId}
@@ -120,23 +120,25 @@ export default function BarChart({
         })}
       </svg>
 
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Mes</th>
-            <th scope="col">{unit}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.fullLabel}>
-              <th scope="row">{item.fullLabel}</th>
-              <td>{item.value}</td>
+      <div className="sr-only">
+        <table>
+          <caption>{caption}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Mes</th>
+              <th scope="col">{unit}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.fullLabel}>
+                <th scope="row">{item.fullLabel}</th>
+                <td>{item.value}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

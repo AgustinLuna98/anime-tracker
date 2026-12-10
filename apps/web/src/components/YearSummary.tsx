@@ -381,21 +381,21 @@ export default function YearSummary({
               <p className="mt-1 text-xs text-muted">Totales históricos de tu cuenta en AniList.</p>
               {lifetime ? (
                 <dl className="mt-4 grid grid-cols-3 gap-2">
-                  <div className="rounded-xl bg-bg/60 p-3">
+                  <div className="min-w-0 rounded-xl bg-bg/60 p-2.5 sm:p-3">
                     <dt className="text-xs text-muted">Horas aprox.</dt>
-                    <dd className="mt-1 font-display text-xl font-bold tabular-nums">
+                    <dd className="mt-1 font-display text-lg font-bold tabular-nums sm:text-xl">
                       {formatHoursFromMinutes(lifetime.minutesWatched).toLocaleString('es-AR')} h
                     </dd>
                   </div>
-                  <div className="rounded-xl bg-bg/60 p-3">
+                  <div className="min-w-0 rounded-xl bg-bg/60 p-2.5 sm:p-3">
                     <dt className="text-xs text-muted">Episodios</dt>
-                    <dd className="mt-1 font-display text-xl font-bold tabular-nums">
+                    <dd className="mt-1 font-display text-lg font-bold tabular-nums sm:text-xl">
                       {lifetime.episodesWatched.toLocaleString('es-AR')}
                     </dd>
                   </div>
-                  <div className="rounded-xl bg-bg/60 p-3">
+                  <div className="min-w-0 rounded-xl bg-bg/60 p-2.5 sm:p-3">
                     <dt className="text-xs text-muted">Animes</dt>
-                    <dd className="mt-1 font-display text-xl font-bold tabular-nums">
+                    <dd className="mt-1 font-display text-lg font-bold tabular-nums sm:text-xl">
                       {lifetime.count.toLocaleString('es-AR')}
                     </dd>
                   </div>
