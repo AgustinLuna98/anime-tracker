@@ -105,3 +105,26 @@ describe('Verificación final 2 · el popup refleja el estado real', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('tok-1'));
   });
 });
+
+describe('Fase 7 · avisos de episodios nuevos en el popup', () => {
+  const checkbox = () => container.querySelector<HTMLInputElement>('.toggle input[type="checkbox"]');
+
+  it('sin sesión no muestra el interruptor y dice que no hay avisos', async () => {
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(container.textContent).toContain('Falta conectar AniList'));
+    expect(container.textContent).toContain('Sin sesión de AniList no te aviso de episodios nuevos.');
+    expect(checkbox()).toBeNull();
+  });
+
+  it('con sesión, el interruptor arranca prendido y se puede apagar', async () => {
+    await handleMessage(appSession('sess_aaaaaaaa', 'tok-1'), appSender, ctx);
+    await act(async () => root.render(<App />));
+    await vi.waitFor(() => expect(checkbox()).not.toBeNull());
+    expect(checkbox()!.checked).toBe(true);
+    expect(container.textContent).toContain('Solo funciona con el navegador abierto.');
+
+    await act(async () => checkbox()!.click());
+    await vi.waitFor(async () => expect(await storage.isAiringOn(1)).toBe(false));
+    await vi.waitFor(() => expect(checkbox()!.checked).toBe(false));
+  });
+});
