@@ -58,11 +58,16 @@ export function parseActivityProgress(progress: string | null | undefined): numb
   return /^\d{1,6}$/.test(text) && episodeNumber(text) !== null ? 1 : 0;
 }
 
-/** El último episodio que marca `progress` ("1 - 5" → 5, "7" → 7). */
+/** El último episodio que marca `progress` ("1 - 5" → 5, "7" → 7; "0 - 5" o "10 - 5" → null). */
 export function activityLastEpisode(progress: string | null | undefined): number | null {
   const text = typeof progress === 'string' ? progress.trim() : '';
-  const m = /^(?:\d{1,6}\s*-\s*)?(\d{1,6})$/.exec(text);
-  return m ? episodeNumber(m[1]) : null;
+  const m = /^(?:(\d{1,6})\s*-\s*)?(\d{1,6})$/.exec(text);
+  if (!m) return null;
+  const to = episodeNumber(m[2]);
+  // Mismo criterio que parseActivityProgress: un rango con un extremo inválido o al revés no cuenta.
+  if (m[1] === undefined || to === null) return to;
+  const from = episodeNumber(m[1]);
+  return from !== null && from <= to ? to : null;
 }
 
 /** Segundos Unix razonables (evita RangeError al pasar a fecha). */
