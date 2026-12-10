@@ -133,3 +133,44 @@ export const AIRING_SCHEDULE_QUERY = /* GraphQL */ `
     }
   }
 `;
+
+/**
+ * Avisos y "Novedades" (spec §1 B): episodios emitidos de ciertos animes, con lo mínimo
+ * para la notificación (título, portada, link de Crunchyroll). Sin sinopsis ni estudios.
+ */
+export const AIRED_SINCE_QUERY = /* GraphQL */ `
+  query AiredSince($from: Int, $to: Int, $mediaIds: [Int], $page: Int, $perPage: Int) {
+    Page(page: $page, perPage: $perPage) {
+      pageInfo { hasNextPage }
+      airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, mediaId_in: $mediaIds, sort: TIME) {
+        id
+        episode
+        airingAt
+        media {
+          id
+          title { romaji english native userPreferred }
+          format
+          episodes
+          isAdult
+          coverImage { large color }
+          siteUrl
+          externalLinks { ${LINK_FIELDS} }
+        }
+      }
+    }
+  }
+`;
+
+/** Solo la lista "Viendo" (CURRENT) de una cuenta: ids y estado de emisión. */
+export const CURRENT_LIST_QUERY = /* GraphQL */ `
+  query CurrentList($userId: Int) {
+    MediaListCollection(userId: $userId, type: ANIME, status: CURRENT) {
+      lists {
+        entries {
+          mediaId
+          media { status endDate { year month day } }
+        }
+      }
+    }
+  }
+`;

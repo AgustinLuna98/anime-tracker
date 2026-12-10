@@ -19,6 +19,7 @@ export * from './discover/types.ts';
 export * from './discover/media.ts';
 export * from './discover/schedule.ts';
 export * from './discover/api.ts';
+export * from './discover/aired.ts';
 export * from './tmdb/client.ts';
 export * from './tmdb/api.ts';
 export * from './tmdb/match.ts';
