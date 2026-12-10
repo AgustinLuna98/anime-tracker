@@ -13,6 +13,11 @@ vi.mock('@anime-tracker/core', async (original) => ({
   abortAniListRequests: vi.fn(),
   fetchWatching: vi.fn(),
   fetchMediaDetail: vi.fn(),
+  fetchFirstActivityAt: vi.fn(),
+  fetchYearEntries: vi.fn(),
+  fetchSummaryMedia: vi.fn(),
+  fetchLifetimeStats: vi.fn(),
+  readYearActivities: vi.fn(),
 }));
 
 let host: HTMLDivElement;
@@ -254,5 +259,37 @@ it('limpia el hash #/anime/{id} cuando se cierra sesión desde otra pestaña', a
 
   expect(host.querySelector('[role="dialog"]')).toBeNull();
   expect(host.textContent).toContain('Anime Tracker');
+  expect(window.location.hash).toBe('');
+});
+
+it('abre #/resumen/{año} y limpia hash y caché anime-tracker.resumen.* al cambiar o cerrar sesión', async () => {
+  session();
+  localStorage.setItem('anime-tracker.resumen.v1.7.2026', JSON.stringify({
+    v: 1,
+    kind: 'totals',
+    year: 2026,
+    savedAt: Date.now(),
+    totals: { year: 2026, rows: [], completedAt: {}, activities: 0 },
+  }));
+  vi.mocked(core.fetchViewer).mockResolvedValueOnce({ id: 7, name: 'Agustín', avatar: null });
+  vi.mocked(core.fetchFirstActivityAt).mockResolvedValueOnce(null);
+  vi.mocked(core.fetchYearEntries).mockResolvedValueOnce([]);
+  vi.mocked(core.fetchLifetimeStats).mockResolvedValueOnce(null);
+  vi.mocked(core.readYearActivities).mockResolvedValueOnce({ activities: [], cursor: null, done: true, requests: 1 });
+  window.history.replaceState(null, '', '/#/resumen/2026');
+
+  await render();
+  for (let i = 0; i < 6; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    if (host.textContent?.includes('Tu 2026 en anime')) break;
+  }
+  expect(host.textContent).toContain('Tu 2026 en anime');
+  expect(window.location.hash).toBe('#/resumen/2026');
+
+  localStorage.removeItem(SESSION_ID_KEY);
+  localStorage.removeItem(REMEMBERED_KEY);
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', { key: SESSION_ID_KEY })));
+
+  expect(localStorage.getItem('anime-tracker.resumen.v1.7.2026')).toBeNull();
   expect(window.location.hash).toBe('');
 });
