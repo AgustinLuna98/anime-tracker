@@ -8,6 +8,7 @@ import { readNovedadesState } from '../novedades.ts';
 import {
   RADAR_OWNED_TTL_MS,
   clearRadarCache,
+  radarNoticeToNovedad,
   radarQueryKey,
   readOwnedIdsForRadar,
   readRadarCache,
@@ -241,6 +242,11 @@ describe('capa de caché y sincronización del radar', () => {
     });
     const r3 = await runRadarScan(7, 'tok', client, { now: day3 });
     expect(r3.notices).toEqual([]);
+
+    // Contempla describeRadarNotice devolviendo null ante un ID inválido
+    expect(
+      radarNoticeToNovedad({ item: makeRadarItem({ id: -1, title: 'Inválido' }), etapa: 'anunciada', at: NOW_MS }, NOW_MS),
+    ).toBeNull();
   });
 });
 

@@ -8,7 +8,7 @@ import {
   type RadarItem,
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { plural } from '../format.ts';
 import { animeHref } from '../hashRoute.ts';
 import { hideInRadar, planFromRadar, runRadarScan, unhideInRadar } from '../radar.ts';
@@ -33,7 +33,15 @@ export default function RadarSection({ now }: { now?: Date }) {
   const [scanError, setScanError] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [undoItem, setUndoItem] = useState<RadarItem | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
   const hiddenListId = useId();
+
+  useEffect(() => {
+    return () => {
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
+    };
+  }, []);
 
   const nowMs = now ? now.getTime() : Date.now();
   const { active, missing } = useMemo(() => radarGroups(cache.items, cache.ocultos), [cache.items, cache.ocultos]);
@@ -52,14 +60,19 @@ export default function RadarSection({ now }: { now?: Date }) {
 
   const handleRefresh = async () => {
     if (scanning || seconds > 0) return;
+    refreshAbortRef.current?.abort();
+    const controller = new AbortController();
+    refreshAbortRef.current = controller;
     setScanning(true);
     setScanError(null);
     try {
-      await runRadarScan(viewer.id, token, queryClient, { force: true, now: nowMs });
+      await runRadarScan(viewer.id, token, queryClient, { force: true, now: nowMs, signal: controller.signal });
     } catch (err) {
+      if (controller.signal.aborted) return;
       setScanError(err instanceof Error ? err.message : 'No se pudo revisar el radar de secuelas.');
     } finally {
-      setScanning(false);
+      if (refreshAbortRef.current === controller) refreshAbortRef.current = null;
+      if (!controller.signal.aborted) setScanning(false);
     }
   };
 

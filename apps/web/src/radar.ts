@@ -247,6 +247,7 @@ function relationBadgeLabel(relation: RadarRelation): string {
 export function radarNoticeToNovedad(notice: RadarNotice, now = notice.at): NovedadSecuela | null {
   if (!isPositiveInt(notice.item.id)) return null;
   const desc = describeRadarNotice(notice, now);
+  if (!desc) return null;
   return {
     id: `secuela:${desc.animeId}:${desc.etapa}`,
     kind: 'secuela',

@@ -2,6 +2,7 @@ import { isRadarScanDue, type RadarCache } from '@anime-tracker/core';
 import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { radarQueryKey, readRadarCache, runRadarScan } from './radar.ts';
+import { useRateLimitPause } from './useRateLimitPause.ts';
 
 /** Tiempo de espera después de que termine Siguiendo/Novedades para dar prioridad a lo visible. */
 export const RADAR_BG_DELAY_MS = 1500;
@@ -30,6 +31,7 @@ export function useRadarBackgroundScan(
 ): void {
   const { delayMs = RADAR_BG_DELAY_MS, enabled = true } = opts;
   const queryClient = useQueryClient();
+  const { seconds } = useRateLimitPause();
   const watchingFetching = useIsFetching({ queryKey: ['watching', userId] });
   const novedadesFetching = useIsFetching({ queryKey: ['novedades', userId] });
   const attemptedForUser = useRef<number | null>(null);
@@ -37,7 +39,7 @@ export function useRadarBackgroundScan(
   useEffect(() => {
     if (!enabled) return;
     if (attemptedForUser.current === userId) return;
-    if (watchingFetching > 0 || novedadesFetching > 0) return;
+    if (watchingFetching > 0 || novedadesFetching > 0 || seconds > 0) return;
 
     const current = queryClient.getQueryData<RadarCache>(radarQueryKey(userId)) ?? readRadarCache(userId);
     if (!isRadarScanDue(current, Date.now())) {
@@ -58,5 +60,5 @@ export function useRadarBackgroundScan(
       clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, userId, token, watchingFetching, novedadesFetching, delayMs, queryClient]);
+  }, [enabled, userId, token, watchingFetching, novedadesFetching, seconds, delayMs, queryClient]);
 }
