@@ -96,6 +96,8 @@ export function parseSummaryMedia(v: unknown): SummaryMedia | null {
 export const SUMMARY_ACTIVITY_PER_PAGE = 50;
 /** Tope de pedidos por lectura: unos 1,5 min por la cola; lo que falta sigue después. */
 export const SUMMARY_MAX_REQUESTS = 40;
+/** Tope de ids del mismo segundo que guarda el cursor (id_not_in). */
+export const SUMMARY_CURSOR_MAX_IDS = 500;
 /** Al refrescar el año en curso se relee el último día: AniList junta actividades seguidas. */
 export const SUMMARY_REFRESH_OVERLAP_S = 24 * 60 * 60;
 
@@ -144,6 +146,7 @@ export function yearBounds(year: number, timeZone: string = ARGENTINA_TZ): { sta
 export interface YearReadOptions extends RequestOptions {
   /** Dónde quedó la lectura anterior (reanudación o refresco). */
   cursor?: ActivityCursor | null;
+  /** Pedidos de esta lectura, entre 1 y SUMMARY_MAX_REQUESTS (40); fuera de eso, 40. */
   maxRequests?: number;
   timeZone?: string;
   /** Para la barra "Leyendo tu año…": 0 a 1, según cuánto del año ya se recorrió. */
@@ -161,7 +164,7 @@ export interface YearReadResult {
 
 function validCursor(c: ActivityCursor | null | undefined, start: number, end: number): ActivityCursor | null {
   if (!c || seconds(c.at) === null || c.at < start || c.at >= end || !Array.isArray(c.ids)) return null;
-  return { at: c.at, ids: c.ids.filter(isSummaryId).slice(-500) };
+  return { at: c.at, ids: c.ids.filter(isSummaryId).slice(-SUMMARY_CURSOR_MAX_IDS) };
 }
 
 /** Lee la actividad de lista de un año, con tope de pedidos y reanudable con `cursor`. */
@@ -172,7 +175,8 @@ export async function readYearActivities(
   opts: YearReadOptions = {},
 ): Promise<YearReadResult> {
   const { cursor: previous, maxRequests, timeZone = ARGENTINA_TZ, onPage, now = Date.now(), ...request } = opts;
-  const budget = Number.isSafeInteger(maxRequests) && maxRequests! > 0 ? maxRequests! : SUMMARY_MAX_REQUESTS;
+  const budget =
+    Number.isSafeInteger(maxRequests) && maxRequests! > 0 ? Math.min(maxRequests!, SUMMARY_MAX_REQUESTS) : SUMMARY_MAX_REQUESTS;
   const { start, end } = yearBounds(year, timeZone);
   const until = Math.min(end, Math.ceil(now / 1000) + 1);
   let cursor = validCursor(previous, start, end);
@@ -201,7 +205,10 @@ export async function readYearActivities(
     if (fresh.length) {
       const at = Math.max(...fresh.map((a) => a.createdAt));
       const sameSecond = fresh.filter((a) => a.createdAt === at).map((a) => a.id);
-      cursor = { at, ids: cursor && cursor.at === at ? [...cursor.ids, ...sameSecond] : sameSecond };
+      const ids = cursor && cursor.at === at ? [...cursor.ids, ...sameSecond] : sameSecond;
+      // Más de 500 en el mismo segundo (no pasa en la práctica): recortar ids haría releer los
+      // viejos en ciclo, así que se pasa al segundo siguiente y se pierde el resto de ese segundo.
+      cursor = ids.length > SUMMARY_CURSOR_MAX_IDS ? { at: at + 1, ids: [] } : { at, ids };
     }
     const progress = cursor ? Math.min(1, Math.max(0, (cursor.at - start) / Math.max(1, until - start))) : 0;
     const finished = raw.length < SUMMARY_ACTIVITY_PER_PAGE || fresh.length === 0;

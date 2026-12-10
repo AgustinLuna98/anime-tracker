@@ -3,6 +3,7 @@ import {
   AniListError,
   FIRST_ACTIVITY_QUERY,
   LIFETIME_STATS_QUERY,
+  SUMMARY_CURSOR_MAX_IDS,
   SUMMARY_ENTRIES_QUERY,
   SUMMARY_MEDIA_QUERY,
   YEAR_ACTIVITIES_QUERY,
@@ -141,6 +142,29 @@ describe('readYearActivities', () => {
       const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW, maxRequests }));
       expect(r.requests).toBe(40);
     }
+  });
+
+  it('maxRequests mayor que 40 no pasa el tope', async () => {
+    serveActivities(Array.from({ length: 2100 }, (_, i) => raw(i + 1, ar(2026, 1, 2) + i * 600)));
+    const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW, maxRequests: 1000 }));
+    expect(r).toMatchObject({ requests: 40, done: false });
+    expect(fetchMock).toHaveBeenCalledTimes(40);
+  });
+
+  it('los ids del cursor no pasan de 500 aunque haya más en el mismo segundo, sin ciclos ni repetidos', async () => {
+    const S = ar(2026, 5, 1);
+    const all = [...Array.from({ length: 600 }, (_, i) => raw(i + 1, S)), ...Array.from({ length: 10 }, (_, i) => raw(1000 + i, S + 60 + i))];
+    serveActivities(all);
+    const r = await settle(readYearActivities('tok', 7, 2026, { now: NOW }));
+    expect(r.done).toBe(true);
+    for (const b of bodies()) expect(((b.variables.skip as number[] | undefined) ?? []).length).toBeLessThanOrEqual(SUMMARY_CURSOR_MAX_IDS);
+    const ids = r.activities.map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // Del segundo repleto se leen 550 (10 páginas + 1); lo posterior, entero.
+    expect(ids.filter((id) => id < 1000)).toHaveLength(550);
+    expect(ids.filter((id) => id >= 1000)).toEqual(Array.from({ length: 10 }, (_, i) => 1000 + i));
+    expect(r.requests).toBe(12);
+    expect(r.cursor!.ids.length).toBeLessThanOrEqual(SUMMARY_CURSOR_MAX_IDS);
   });
 
   it('descarta actividades rotas: ids no enteros positivos, fechas fuera del año, estados vacíos', async () => {
