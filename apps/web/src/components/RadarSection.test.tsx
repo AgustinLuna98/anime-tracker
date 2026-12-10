@@ -19,6 +19,8 @@ import {
   writeRadarCache,
 } from '../radar.ts';
 import { SessionContext } from '../session.tsx';
+import { recsCacheKey } from '../recsSync.ts';
+import { useRecommendations } from '../recommendations.ts';
 import { useRadarBackgroundScan } from '../useRadar.ts';
 import NovedadesBell from './NovedadesBell.tsx';
 import RadarSection from './RadarSection.tsx';
@@ -426,9 +428,10 @@ describe('RadarSection UI y escaneo automático', () => {
     vi.useFakeTimers();
     try {
       let capturedSignal: AbortSignal | undefined;
+      let resolveBgScan!: (res: core.RadarScanResult) => void;
       vi.mocked(core.scanRadar).mockImplementationOnce(async (_tok, _uid, opts) => {
         capturedSignal = opts?.signal;
-        return new Promise(() => {});
+        return new Promise<core.RadarScanResult>((resolve) => { resolveBgScan = resolve; });
       });
 
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -468,10 +471,131 @@ describe('RadarSection UI y escaneo automático', () => {
       });
       expect(capturedSignal?.aborted).toBe(true);
 
+      resolveBgScan({ done: true, items: [], requests: 1 });
       resolveWatching();
       await watchingPromise;
+      await flush();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('OBS-F11-1: muestra la cuenta regresiva en segundos durante un 429 en Revisar ahora aunque scanning siga activo', async () => {
+    vi.useFakeTimers();
+    try {
+      const listeners = new Set<(pause: core.RateLimitPause | null) => void>();
+      vi.spyOn(core, 'onRateLimitPause').mockImplementation((listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      });
+      const notify = (pause: core.RateLimitPause | null) => {
+        for (const l of listeners) l(pause);
+      };
+
+      const item = makeRadarItem({ id: 701, title: 'Frieren Season 3' });
+      writeRadarCache(7, {
+        escaneadoEn: NOW_MS,
+        items: [item],
+        vistos: {},
+        ocultos: [],
+        pendiente: null,
+      });
+
+      let resolveScan!: (res: core.RadarScanResult) => void;
+      vi.mocked(core.scanRadar).mockImplementationOnce(
+        () => new Promise<core.RadarScanResult>((resolve) => { resolveScan = resolve; }),
+      );
+
+      await renderRadar();
+      const refreshBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Revisar secuelas ahora"]')!;
+      await act(async () => refreshBtn.click());
+      expect(refreshBtn.textContent).toContain('Revisando…');
+
+      // Llega pausa 429 mientras el escaneo está en curso: debe mostrar segundos en vez de "Revisando…"
+      act(() => notify({ reason: 'rate-limit', until: Date.now() + 12_000 }));
+      expect(refreshBtn.disabled).toBe(true);
+      expect(refreshBtn.textContent).toContain('12 s');
+      expect(refreshBtn.textContent).not.toContain('Revisando…');
+
+      resolveScan({ done: true, items: [item], requests: 1 });
+      await flush();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('OBS-F11-2: Agregar a Pendientes desde el Radar actualiza al instante Recomendaciones y su caché', async () => {
+    const item = makeRadarItem({ id: 702, title: 'Dandadan Season 2' });
+    writeRadarCache(7, {
+      escaneadoEn: NOW_MS,
+      items: [item],
+      vistos: {},
+      ocultos: [],
+      pendiente: null,
+    });
+    const recItem: core.RecItem = {
+      media: {
+        id: 702,
+        title: { english: 'Dandadan Season 2', romaji: 'Dandadan 2nd Season', native: null, userPreferred: 'Dandadan Season 2' },
+        coverImage: { extraLarge: null, large: 'https://s4.anilist.co/702.jpg', color: null },
+        bannerImage: null,
+        isAdult: false,
+        format: 'TV',
+        seasonYear: 2026,
+        averageScore: 86,
+        genres: ['Action'],
+        episodes: 12,
+        nextAiringEpisode: null,
+        status: 'NOT_YET_RELEASED',
+        siteUrl: 'https://anilist.co/anime/702',
+        externalLinks: [],
+        hasSpanishVoices: false,
+      },
+      reason: 'Porque te gustó Dandadan',
+      score: 100,
+      planned: false,
+      seasonIndex: 1,
+    };
+    localStorage.setItem(
+      recsCacheKey(7),
+      JSON.stringify({
+        at: Date.now(),
+        listUpdatedAt: 1,
+        topGenres: ['Action'],
+        rows: { forYou: [recItem], resume: [], byGenre: [] },
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function RecsMirror() {
+      const recs = useRecommendations('tok', 7);
+      const first = recs.rows?.forYou[0];
+      return <div data-testid="recs-mirror">{first?.planned ? 'En tus pendientes' : 'Quiero verlo'}</div>;
+    }
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <SessionContext.Provider value={{ token: 'tok', viewer: { id: 7, name: 'Agustín', avatar: null } }}>
+            <RadarSection now={NOW} />
+            <RecsMirror />
+          </SessionContext.Provider>
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[data-testid="recs-mirror"]')?.textContent).toBe('Quiero verlo');
+
+    const card = host.querySelector('[data-testid="radar-card-702"]')!;
+    const planBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Agregar a Pendientes'))!;
+    await act(async () => planBtn.click());
+    await flush();
+
+    expect(host.querySelector('[data-testid="recs-mirror"]')?.textContent).toBe('En tus pendientes');
+    const cached = JSON.parse(localStorage.getItem(recsCacheKey(7))!) as { rows: core.RecRows };
+    expect(cached.rows.forYou[0]?.planned).toBe(true);
   });
 });

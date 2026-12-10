@@ -122,9 +122,9 @@ export default function RadarSection({ now }: { now?: Date }) {
           aria-label="Revisar secuelas ahora"
           className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-muted transition hover:border-surface-3 hover:bg-surface-2 hover:text-text disabled:cursor-wait disabled:opacity-60"
         >
-          <Icon name="refresh" className={`size-3.5 ${scanning ? 'animate-spin' : ''}`} />
+          <Icon name="refresh" className={`size-3.5 ${scanning && seconds === 0 ? 'animate-spin' : ''}`} />
           <span className="tabular-nums">
-            {scanning ? 'Revisando…' : seconds > 0 ? `${seconds} s` : 'Revisar ahora'}
+            {seconds > 0 ? `${seconds} s` : scanning ? 'Revisando…' : 'Revisar ahora'}
           </span>
         </button>
       </div>
