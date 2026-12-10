@@ -76,10 +76,27 @@ describe('countActivities', () => {
     ]);
   });
 
-  it('completar sin episodios marcados antes cuenta la serie entera, y ≥ 13 es ráfaga', () => {
+  it('completar sin episodios marcados antes cuenta la serie entera, siempre como ráfaga', () => {
     const counted = countActivities([act(1, 'completed', null, ar(2026, 3, 2), { episodes: 24 })]);
     expect(counted[0]).toMatchObject({ episodes: 24, burst: true });
-    expect(countActivities([act(1, 'completed', null, ar(2026, 3, 2), { episodes: 12 })])[0]!.burst).toBe(false);
+    // "Ya lo vi" desde cero con una serie corta: también ráfaga, aunque sea < 13.
+    for (const episodes of [12, 3, 1]) {
+      expect(countActivities([act(1, 'completed', null, ar(2026, 3, 2), { episodes })])[0]).toMatchObject({ episodes, burst: true });
+    }
+    expect(countActivities([act(1, 'rewatched', null, ar(2026, 3, 2), { episodes: 12 })])[0]!.burst).toBe(true);
+    // Con episodios marcados antes en el año, lo que faltaba no es ráfaga.
+    expect(countActivities([watched(1, '1', ar(2026, 3, 1)), act(1, 'completed', null, ar(2026, 3, 2))])[1]).toMatchObject({ episodes: 11, burst: false });
+  });
+
+  it('vio 1–11 en diciembre y terminó en enero: enero no se infla con 12 episodios', () => {
+    const list = [watched(1, '1 - 11', ar(2025, 12, 20)), act(1, 'completed', null, ar(2026, 1, 5))];
+    const totals = yearTotals(list, 2026);
+    expect(totals.rows).toEqual([{ mediaId: 1, month: 1, episodes: 12, minutes: 288, approximate: false, burst: true }]);
+    const s = summarizeYear(totals, [], []);
+    expect(s).toMatchObject({ episodes: 0, minutes: 0, topMonth: null, bursts: { episodes: 12, minutes: 288 } });
+    expect(summarizeYear(totals, [], [], { includeBursts: true }).months[0]!.episodes).toBe(12);
+    // Se sigue anotando como terminado en el año.
+    expect(totals.completedAt).toEqual({ 1: ar(2026, 1, 5) * 1000 });
   });
 
   it('una actividad de 13 episodios es ráfaga; de 12, no', () => {
@@ -133,7 +150,7 @@ describe('yearTotals: meses y años en hora de Argentina', () => {
     expect(totals.rows).toEqual([
       { mediaId: 1, month: 4, episodes: 3, minutes: 72, approximate: false, burst: false },
       { mediaId: 1, month: 4, episodes: 20, minutes: 480, approximate: false, burst: true },
-      { mediaId: 2, month: 6, episodes: 12, minutes: 288, approximate: false, burst: false },
+      { mediaId: 2, month: 6, episodes: 12, minutes: 288, approximate: false, burst: true },
     ]);
     expect(totals.completedAt).toEqual({ 2: ar(2026, 6, 3) * 1000 });
   });

@@ -77,7 +77,7 @@ export interface CountedActivity {
   minutes: number;
   /** Faltaba la duración: se asumieron 24 min. */
   approximate: boolean;
-  /** Marcado de golpe: ≥ 13 episodios en una actividad o > 40 en el día. */
+  /** Marcado de golpe: ≥ 13 episodios en una actividad, > 40 en el día o "completed" sin origen. */
   burst: boolean;
   /** Es la actividad que lo completa. */
   completes: boolean;
@@ -85,7 +85,9 @@ export interface CountedActivity {
 
 /**
  * Cuenta los episodios de cada actividad. Al completar se suma lo que faltaba desde el último
- * episodio marcado (si no hay ninguno antes, la serie entera: así una importación cae como ráfaga).
+ * episodio marcado. Si no hay ninguno antes en las actividades dadas (la empezó el año anterior,
+ * "Ya lo vi" o una importación), se cuenta la serie entera pero siempre como ráfaga, aunque sea
+ * corta: así no infla el mes (anexo §2.1).
  */
 export function countActivities(
   activities: readonly YearActivity[],
@@ -96,6 +98,8 @@ export function countActivities(
   const counted: CountedActivity[] = [];
   for (const a of sorted) {
     let episodes = 0;
+    /** "completed" sin episodios marcados antes: no se sabe cuántos vio ahora → ráfaga siempre. */
+    let withoutOrigin = false;
     const completes = COMPLETED.has(a.status);
     if (WATCHED.has(a.status)) {
       episodes = parseActivityProgress(a.progress);
@@ -103,7 +107,9 @@ export function countActivities(
       if (last !== null) lastEpisode.set(a.mediaId, last);
     } else if (completes) {
       const total = a.episodes ?? 0;
-      episodes = Math.max(0, total - (lastEpisode.get(a.mediaId) ?? 0));
+      const last = lastEpisode.get(a.mediaId);
+      withoutOrigin = last === undefined;
+      episodes = Math.max(0, total - (last ?? 0));
       lastEpisode.delete(a.mediaId);
     } else {
       continue;
@@ -120,7 +126,7 @@ export function countActivities(
       episodes,
       minutes: episodes * (a.duration ?? DEFAULT_EPISODE_MINUTES),
       approximate: episodes > 0 && a.duration == null,
-      burst: episodes >= BURST_ACTIVITY_EPISODES,
+      burst: episodes >= BURST_ACTIVITY_EPISODES || (withoutOrigin && episodes > 0),
       completes,
     });
   }
