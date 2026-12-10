@@ -22,6 +22,7 @@ import {
 } from '@anime-tracker/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { providerLink } from './providerLink.ts';
+import { removeFromRadarAndMarkOwned, saveOwnedIdsForRadar } from './radar.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -182,6 +183,7 @@ export function useRecommendations(token: string, userId: number): Recommendatio
         setStage('profile');
         const list = await fetchProfile(token, userId);
         if (!alive()) return;
+        saveOwnedIdsForRadar(queryClient, userId, list.map((e) => e.mediaId));
         const signature = listSignature(list);
         const planned = new Set(list.filter((e) => e.status === 'PLANNING').map((e) => e.mediaId));
         const cache = readCache(userId);
@@ -255,7 +257,7 @@ export function useRecommendations(token: string, userId: number): Recommendatio
         setStage(null);
       }
     },
-    [token, userId, applyMarked],
+    [token, userId, applyMarked, queryClient],
   );
 
   useEffect(() => {
@@ -268,12 +270,13 @@ export function useRecommendations(token: string, userId: number): Recommendatio
   const markPlanned = useCallback(
     async (mediaId: number) => {
       await addToPlanning(token, mediaId);
+      removeFromRadarAndMarkOwned(queryClient, userId, mediaId);
       const mark = (item: RecItem) => (item.media.id === mediaId ? { ...item, planned: true } : item);
       setRows((current) => (current ? mapItems(current, mark) : current));
       const cache = readCache(userId);
       if (cache) writeCache(userId, { ...cache, rows: mapItems(cache.rows, mark) });
     },
-    [token, userId],
+    [token, userId, queryClient],
   );
 
   /** Cambia las filas en pantalla y en la caché. */
@@ -300,11 +303,12 @@ export function useRecommendations(token: string, userId: number): Recommendatio
       const item = shown.current ? allItems(shown.current).find((i) => i.media.id === mediaId) : undefined;
       if (!item) return;
       const saved = await saveEntry(token, { mediaId, ...(update ?? watchedUpdate(item.media)) });
+      removeFromRadarAndMarkOwned(queryClient, userId, mediaId);
       forget(mediaId);
       void queryClient.invalidateQueries({ queryKey: ['watching'] });
       if (saved.status === 'COMPLETED') void queryClient.invalidateQueries({ queryKey: ['completed'] });
     },
-    [token, forget, queryClient],
+    [token, userId, forget, queryClient],
   );
 
   const updateProgress = useCallback(

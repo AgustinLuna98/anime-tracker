@@ -16,6 +16,7 @@ import { plural } from '../format.ts';
 import { useSession } from '../session.tsx';
 import { useRateLimitPause } from '../useRateLimitPause.ts';
 import MediaPosterCard from './MediaPosterCard.tsx';
+import RadarSection from './RadarSection.tsx';
 import RateLimitNotice from './RateLimitNotice.tsx';
 import Recommendations from './Recommendations.tsx';
 import RecRow from './RecRow.tsx';
@@ -225,6 +226,7 @@ export default function Discover() {
       )}
 
       <div className={isSearching ? 'hidden' : 'space-y-8'}>
+        <RadarSection />
         <section aria-label="Temporada actual y tendencias">
           {homeQuery.isError ? (
             <div className="mb-8 rounded-2xl border border-line bg-surface px-5 py-6 text-center">

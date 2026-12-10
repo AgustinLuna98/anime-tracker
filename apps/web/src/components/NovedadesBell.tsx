@@ -424,7 +424,15 @@ function NovedadRow({
         </div>
 
         <p className="font-display text-sm leading-snug font-semibold text-text line-clamp-2 group-hover:text-accent">
-          {item.title}
+          {item.kind === 'secuela' && item.titleEm ? (
+            <>
+              {item.titleBefore}
+              <em className="italic">{item.titleEm}</em>
+              {item.titleAfter}
+            </>
+          ) : (
+            item.title
+          )}
         </p>
 
         <p className="text-xs text-muted line-clamp-1">{item.subtitle}</p>

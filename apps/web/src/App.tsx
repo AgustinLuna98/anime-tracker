@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { getSession, logout, REMEMBERED_KEY, SESSION_ID_KEY } from './auth.ts';
 import { clearSeasonCache } from './calendar.ts';
 import { clearNovedadesCache } from './novedades.ts';
+import { clearRadarCache } from './radar.ts';
+import { useRadarBackgroundScan } from './useRadar.ts';
 import AnimeDetailSheet from './components/AnimeDetailSheet.tsx';
 import Calendar from './components/Calendar.tsx';
 import Completed from './components/Completed.tsx';
@@ -15,7 +17,7 @@ import Login from './components/Login.tsx';
 import Settings from './components/Settings.tsx';
 import Watching from './components/Watching.tsx';
 import { closeAnime, useAnimeHashRoute } from './hashRoute.ts';
-import { SessionContext } from './session.tsx';
+import { SessionContext, useSession } from './session.tsx';
 import { useExtension } from './extension.ts';
 import { useRateLimitPause } from './useRateLimitPause.ts';
 
@@ -35,6 +37,7 @@ export default function App({ loginError }: { loginError?: string | null }) {
         abortAniListRequests(session.token);
         clearSeasonCache();
         clearNovedadesCache();
+        clearRadarCache();
       }
       if (!current) closeAnime();
       queryClient.clear();
@@ -119,6 +122,7 @@ function Signed({ token, onLogout }: { token: string; onLogout: () => void }) {
   if (viewer.isPending) return <FullScreen>Conectando con AniList…</FullScreen>;
   return (
     <SessionContext.Provider value={{ token, viewer: viewer.data }}>
+      <RadarBackgroundScanner />
       <Header tab={tab} onTab={setTab} onLogout={onLogout} />
       <main className={`mx-auto px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 md:py-8 ${tab === 'calendar' ? 'max-w-7xl' : 'max-w-6xl'}`}>
         <h1 className="mb-5 font-display text-[28px] leading-tight font-semibold tracking-tight">{screenNames[tab]}</h1>
@@ -147,4 +151,10 @@ export function FullScreen({ children }: { children: React.ReactNode }) {
   return (
     <div className="session-screen flex flex-col items-center px-4 text-center text-muted">{children}</div>
   );
+}
+
+function RadarBackgroundScanner() {
+  const { token, viewer } = useSession();
+  useRadarBackgroundScan(viewer.id, token);
+  return null;
 }

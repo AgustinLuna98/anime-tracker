@@ -63,6 +63,10 @@ export interface NovedadSecuela extends NovedadBase {
   kind: 'secuela';
   dateLabel: string | null;
   relationLabel?: string;
+  /** Partes del titular para mostrar el título del anime en cursiva (`Anunciaron *X*`). */
+  titleBefore?: string;
+  titleEm?: string;
+  titleAfter?: string;
 }
 
 export type NovedadItem = NovedadEpisodio | NovedadSecuela;
@@ -157,11 +161,15 @@ function parseNovedadItem(raw: unknown): NovedadItem | null {
       ? raw.dateLabel.slice(0, 60)
       : null;
   const relationLabel = typeof raw.relationLabel === 'string' ? raw.relationLabel.slice(0, 40) : undefined;
+  const titleBefore = typeof raw.titleBefore === 'string' ? raw.titleBefore.slice(0, 60) : undefined;
+  const titleEm = typeof raw.titleEm === 'string' ? raw.titleEm.slice(0, MAX_SUMMARY_LENGTH) : undefined;
+  const titleAfter = typeof raw.titleAfter === 'string' ? raw.titleAfter.slice(0, 60) : undefined;
   return {
     ...base,
     kind: 'secuela',
     dateLabel,
     ...(relationLabel ? { relationLabel } : {}),
+    ...(titleEm ? { titleBefore: titleBefore ?? '', titleEm, titleAfter: titleAfter ?? '' } : {}),
   };
 }
 
@@ -286,6 +294,24 @@ export function countUnreadNovedades(items: readonly NovedadItem[]): number {
   let count = 0;
   for (const item of items) if (item.unread) count += 1;
   return count;
+}
+
+/** Agrega novedades (por ejemplo, avisos `secuela` del radar) al estado y caché de la campanita. */
+export function appendNovedades(
+  userId: number,
+  queryClient: QueryClient,
+  incoming: readonly NovedadItem[],
+  now = Date.now(),
+): NovedadesState {
+  const prev = queryClient.getQueryData<NovedadesState>(['novedades', userId]) ?? readNovedadesState(userId, now);
+  if (incoming.length === 0) return prev;
+  const next: NovedadesState = {
+    ...prev,
+    items: mergeNovedades(prev.items, incoming, now),
+  };
+  writeNovedadesState(userId, next);
+  queryClient.setQueryData(['novedades', userId], next);
+  return next;
 }
 
 /** Convierte un `AiringItem` recién emitido en una novedad `episodio` usando `describeAiredEpisode`. */

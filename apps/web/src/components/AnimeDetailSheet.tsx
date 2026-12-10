@@ -45,6 +45,7 @@ import { requestDubInfo, useExtension } from '../extension.ts';
 import { plural, timeUntil } from '../format.ts';
 import { animeHref } from '../hashRoute.ts';
 import { providerLink } from '../providerLink.ts';
+import { removeFromRadarAndMarkOwned } from '../radar.ts';
 import { useSession } from '../session.tsx';
 import {
   filterSafeAnilistLinks,
@@ -310,6 +311,7 @@ export default function AnimeDetailSheet({
     queryClient.setQueryData<MediaDetail>(['media-detail', viewer.id, mediaId], (prev) =>
       prev ? { ...prev, mediaListEntry: { status: saved.status, progress: saved.progress } } : prev,
     );
+    removeFromRadarAndMarkOwned(queryClient, viewer.id, mediaId);
     void queryClient.invalidateQueries({ queryKey: ['watching'] });
     void queryClient.invalidateQueries({ queryKey: ['completed'] });
     void queryClient.invalidateQueries({ queryKey: ['discover-home'] });
