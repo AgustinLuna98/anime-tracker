@@ -223,3 +223,37 @@ describe('scanRadar', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('opciones y respuestas raras (revisión de la fase 10)', () => {
+  it('listas o entradas nulas en la consulta B no rompen la tanda', async () => {
+    fetchMock.mockImplementation(async () =>
+      ok({ MediaListCollection: { hasNextChunk: false, lists: [null, { entries: null }, { entries: [{ mediaId: 1, media: src(1) }] }] } }),
+    );
+    const chunk = await settle(fetchRadarChunk('tok', 7, 1, 100));
+    expect(chunk.sources.map((s) => s.id)).toEqual([1]);
+  });
+
+  it.each([Number.NaN, 0, -3, 1.5, Infinity])('maxRequests %s usa el tope de siempre (6)', async (maxRequests) => {
+    serveList(1000);
+    const result = await settle(scanRadar('tok', 7, { maxRequests }));
+    expect(result.requests).toBe(6);
+    expect(result.done).toBe(false);
+  });
+
+  it.each([Number.NaN, 0, -50, 2.5, 501, Infinity])('perChunk %s usa el de siempre (100)', async (perChunk) => {
+    serveList(10);
+    const result = await settle(scanRadar('tok', 7, { perChunk }));
+    expect(bodies().filter(isB).map((b) => b.variables.perChunk)).toEqual([100]);
+    expect(result.done).toBe(true);
+  });
+
+  it('un parcial con offset o perChunk rotos se descarta y se empieza de cero', async () => {
+    serveList(10);
+    await settle(scanRadar('tok', 7, { partial: { offset: 1.5, perChunk: 100, startedAt: NOW, items: [] } }));
+    await settle(scanRadar('tok', 7, { partial: { offset: 0, perChunk: Number.NaN, startedAt: NOW, items: [] } }));
+    expect(bodies().filter(isB).map((b) => [b.variables.chunk, b.variables.perChunk])).toEqual([
+      [1, 100],
+      [1, 100],
+    ]);
+  });
+});

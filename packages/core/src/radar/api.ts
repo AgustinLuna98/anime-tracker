@@ -62,7 +62,7 @@ export interface RadarChunk {
 interface RawCompleted {
   MediaListCollection: {
     hasNextChunk: boolean | null;
-    lists: { entries: { mediaId: number; media: RadarSourceMedia | null }[] }[] | null;
+    lists: ({ entries: { mediaId: number; media: RadarSourceMedia | null }[] | null } | null)[] | null;
   } | null;
 }
 
@@ -78,12 +78,15 @@ export async function fetchRadarChunk(
   const collection = data.MediaListCollection;
   const byId = new Map<number, RadarSourceMedia>();
   for (const list of collection?.lists ?? []) {
-    for (const entry of list.entries) {
+    for (const entry of list?.entries ?? []) {
       if (entry.media && !byId.has(entry.media.id)) byId.set(entry.media.id, entry.media);
     }
   }
   return { sources: [...byId.values()], hasNextChunk: collection?.hasNextChunk === true };
 }
+
+const validPerChunk = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= 500;
+const validOffset = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
 export interface RadarScanOptions extends RequestOptions {
   /** Ids de toda tu lista si ya los tenés (caché de menos de 12 h): ahorra la consulta A. */
@@ -105,7 +108,8 @@ export type RadarScanResult =
  */
 export async function scanRadar(token: string, userId: number, opts: RadarScanOptions = {}): Promise<RadarScanResult> {
   const { owned: knownOwned, partial: previous, maxRequests = RADAR_MAX_REQUESTS, now = Date.now(), ...request } = opts;
-  const budget = Math.max(2, maxRequests);
+  // Opciones raras (NaN, 0, 1.5) no rompen el tope: se usa el de siempre.
+  const budget = Number.isSafeInteger(maxRequests) && maxRequests > 0 ? Math.max(2, maxRequests) : RADAR_MAX_REQUESTS;
   let requests = 0;
 
   let ownedIds: Set<number>;
@@ -117,9 +121,12 @@ export async function scanRadar(token: string, userId: number, opts: RadarScanOp
   }
   const ownedList = () => [...ownedIds].map((mediaId) => ({ mediaId }));
 
-  const resume = previous && now - previous.startedAt < RADAR_PARTIAL_MAX_AGE_MS ? previous : null;
+  const resume =
+    previous && now - previous.startedAt < RADAR_PARTIAL_MAX_AGE_MS && validOffset(previous.offset) && validPerChunk(previous.perChunk)
+      ? previous
+      : null;
   let offset = resume?.offset ?? 0;
-  let perChunk = resume?.perChunk ?? opts.perChunk ?? RADAR_PER_CHUNK;
+  let perChunk = resume?.perChunk ?? (validPerChunk(opts.perChunk) ? opts.perChunk : RADAR_PER_CHUNK);
   let items = (resume?.items ?? []).filter((i) => !ownedIds.has(i.id));
   const startedAt = resume?.startedAt ?? now;
 
